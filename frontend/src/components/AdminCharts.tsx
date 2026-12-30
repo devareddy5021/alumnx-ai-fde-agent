@@ -22,6 +22,7 @@ const SENTIMENT_COLORS = {
   happy: "#10B981",
   neutral: "#F59E0B",
   not_happy: "#EF4444",
+  unreplied: "#94A3B8",
 };
 
 export default function AdminCharts({ data }: { data: AnalyticsResponse }) {
@@ -29,10 +30,12 @@ export default function AdminCharts({ data }: { data: AnalyticsResponse }) {
     { name: "Happy", value: data.sentiment.distribution.happy, color: SENTIMENT_COLORS.happy },
     { name: "Neutral", value: data.sentiment.distribution.neutral, color: SENTIMENT_COLORS.neutral },
     { name: "Not happy", value: data.sentiment.distribution.not_happy, color: SENTIMENT_COLORS.not_happy },
+    { name: "Unreplied", value: data.sentiment.distribution.unreplied || 0, color: SENTIMENT_COLORS.unreplied },
   ].filter((d) => d.value > 0);
 
   const human = data.sentiment.by_source.human_provided;
   const ai = data.sentiment.by_source.ai_evaluated;
+  const unreplied = data.sentiment.by_source.unreplied;
 
   return (
     <div className="space-y-4">
@@ -131,6 +134,26 @@ export default function AdminCharts({ data }: { data: AnalyticsResponse }) {
                 {ai.counts.not_happy}
               </div>
             </div>
+
+            {unreplied && (
+              <div>
+                <div className="flex justify-between text-xs font-semibold mb-1">
+                  <span className="text-slate-600">Unreplied / Pending</span>
+                  <span>
+                    {unreplied.total} ({unreplied.percentage}%)
+                  </span>
+                </div>
+                <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full bg-slate-400 rounded-full"
+                    style={{ width: `${unreplied.percentage}%` }}
+                  />
+                </div>
+                <div className="text-[10.5px] text-slate-500 mt-1">
+                  No human click or AI sentiment yet
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
