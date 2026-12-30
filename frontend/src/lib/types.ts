@@ -125,7 +125,7 @@ export interface AnalyticsResponse {
   };
   question_types: { category: string; count: number; percentage: number }[];
   sentiment: {
-    distribution: { happy: number; neutral: number; not_happy: number };
+    distribution: { happy: number; neutral: number; not_happy: number; unreplied?: number };
     by_source: {
       human_provided: {
         label: string;
@@ -138,6 +138,11 @@ export interface AnalyticsResponse {
         total: number;
         percentage: number;
         counts: { happy: number; neutral: number; not_happy: number };
+      };
+      unreplied?: {
+        label: string;
+        total: number;
+        percentage: number;
       };
     };
   };
