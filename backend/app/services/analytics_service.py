@@ -63,7 +63,12 @@ def get_dashboard_analytics(
 
     human_counts = {"happy": 0, "neutral": 0, "not_happy": 0}
     ai_counts = {"happy": 0, "neutral": 0, "not_happy": 0}
-    effective_counts = {"happy": 0, "neutral": 0, "not_happy": 0}
+    effective_counts = {"happy": 0, "neutral": 0, "not_happy": 0, "unreplied": 0}
+
+    assistant_messages = [m for m in messages if m.role == "assistant"]
+    for m in assistant_messages:
+        if m.id not in by_msg:
+            effective_counts["unreplied"] += 1
 
     for msg_id, src_map in by_msg.items():
         if "human_provided" in src_map:
@@ -82,9 +87,13 @@ def get_dashboard_analytics(
             if chosen:
                 effective_counts[chosen.sentiment] += 1
 
+    if source_filter in {"human_provided", "ai_evaluated"}:
+        effective_counts["unreplied"] = 0
+
     human_total = sum(human_counts.values())
     ai_total = sum(ai_counts.values())
-    combined_total = human_total + ai_total
+    unreplied_total = sum(1 for m in assistant_messages if m.id not in by_msg)
+    combined_total = human_total + ai_total + unreplied_total
 
     # Daily token & cost trend
     daily_map: Dict[str, Dict[str, Any]] = defaultdict(
@@ -171,6 +180,11 @@ def get_dashboard_analytics(
                     "total": ai_total,
                     "percentage": round(100.0 * ai_total / combined_total, 1) if combined_total else 0.0,
                     "counts": ai_counts,
+                },
+                "unreplied": {
+                    "label": "Unreplied",
+                    "total": unreplied_total,
+                    "percentage": round(100.0 * unreplied_total / combined_total, 1) if combined_total else 0.0,
                 },
             },
         },
