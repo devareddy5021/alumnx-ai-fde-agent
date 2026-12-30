@@ -1,0 +1,132 @@
+import type {
+  AnalyticsResponse,
+  ChatMessage,
+  ConversationDetail,
+  ConversationSummary,
+  FeedbackSource,
+  ProfileResponse,
+  Sentiment,
+  UserInfo,
+} from "./types";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const TOKEN_KEY = "alumnx_agent_token";
+
+export function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) window.localStorage.setItem(TOKEN_KEY, token);
+  else window.localStorage.removeItem(TOKEN_KEY);
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail) detail = data.detail;
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  register: (email: string, password: string, full_name: string) =>
+    apiFetch<{ access_token: string; user: UserInfo }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, full_name }),
+    }),
+
+  login: (email: string, password: string) =>
+    apiFetch<{ access_token: string; user: UserInfo }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+
+  me: () => apiFetch<UserInfo>("/api/auth/me"),
+
+  getProfile: () => apiFetch<ProfileResponse>("/api/profile"),
+
+  deleteResumeProfile: (id: string) =>
+    apiFetch<{ status: string; id: string }>(`/api/profile/resumes/${id}`, {
+      method: "DELETE",
+    }),
+
+  deleteAllResumeProfiles: () =>
+    apiFetch<{ status: string; count: number }>("/api/profile/resumes", {
+      method: "DELETE",
+    }),
+
+  listConversations: () => apiFetch<ConversationSummary[]>("/api/conversations"),
+
+  createConversation: (title = "New conversation") =>
+    apiFetch<ConversationSummary>("/api/conversations", {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+
+  getConversation: (id: string) => apiFetch<ConversationDetail>(`/api/conversations/${id}`),
+
+  deleteConversation: (id: string) =>
+    apiFetch<{ status: string }>(`/api/conversations/${id}`, { method: "DELETE" }),
+
+  sendMessage: (convId: string, content: string) =>
+    apiFetch<{
+      user_message: ChatMessage;
+      assistant_message: ChatMessage;
+      conversation_title: string;
+    }>(`/api/conversations/${convId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+
+  uploadResume: (convId: string, file: File, note = "") => {
+    const form = new FormData();
+    form.append("file", file);
+    if (note) form.append("note", note);
+    return apiFetch<{
+      user_message: ChatMessage;
+      assistant_message: ChatMessage;
+      conversation_title: string;
+    }>(`/api/conversations/${convId}/resume`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  submitFeedback: (messageId: string, sentiment: Sentiment) =>
+    apiFetch<{ message_id: string; sentiment: Sentiment; source: FeedbackSource }>(
+      `/api/messages/${messageId}/feedback`,
+      {
+        method: "POST",
+        body: JSON.stringify({ sentiment }),
+      }
+    ),
+
+  getAdminAnalytics: (days = 30, source?: FeedbackSource) => {
+    const qs = new URLSearchParams({ days: String(days) });
+    if (source) qs.set("source", source);
+    return apiFetch<AnalyticsResponse>(`/api/admin/analytics?${qs.toString()}`);
+  },
+
+  ingestKB: (payload: { text?: string; doc_url?: string }) =>
+    apiFetch<{ status: string; chunks: number }>("/api/admin/kb/ingest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
