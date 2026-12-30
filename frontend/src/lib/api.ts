@@ -9,7 +9,21 @@ import type {
   UserInfo,
 } from "./types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+function resolveApiBase(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL;
+  if (configured !== undefined) return configured.replace(/\/$/, "");
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return "http://localhost:8000";
+    }
+    // Same-origin deployment (Vercel Services routes /api/* to FastAPI backend)
+    return "";
+  }
+  return "";
+}
+
+const API_BASE = resolveApiBase();
 const TOKEN_KEY = "alumnx_agent_token";
 
 export function getStoredToken(): string | null {
