@@ -182,14 +182,18 @@ export default function HomePage() {
     }
   };
 
-  const handleFeedback = async (messageId: string, sentiment: Sentiment) => {
+  const handleFeedback = async (messageId: string, sentiment: Sentiment | null) => {
     try {
-      await api.submitFeedback(messageId, sentiment);
+      if (sentiment === null) {
+        await api.clearFeedback(messageId);
+      } else {
+        await api.submitFeedback(messageId, sentiment);
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, human_feedback: sentiment } : m))
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save feedback.");
+      setError(err instanceof Error ? err.message : "Could not update feedback.");
     }
   };
 
