@@ -521,6 +521,27 @@ def submit_feedback(
     }
 
 
+@app.delete("/api/messages/{message_id}/feedback")
+def clear_feedback(
+    message_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Allow users to undo/clear their explicit Human Provided rating."""
+    msg = db.query(Message).filter(Message.id == message_id).first()
+    if not msg or msg.role != "assistant":
+        raise HTTPException(status_code=404, detail="Assistant message not found.")
+    _get_owned_conversation(db, msg.conversation_id, user)
+
+    deleted = (
+        db.query(Feedback)
+        .filter(Feedback.message_id == msg.id, Feedback.source == "human_provided")
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"message_id": msg.id, "cleared": deleted > 0}
+
+
 # -------------------- Admin Analytics & KB Sync Routes --------------------
 
 @app.get("/api/admin/analytics")
