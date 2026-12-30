@@ -14,14 +14,14 @@ export default function JobCards({ jobs }: { jobs: JobMatch[] }) {
           key={`${job.url || job.title}-${idx}`}
           className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 hover:border-wa-teal/50 transition"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2 min-w-0">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
               <div className="mt-0.5 p-1.5 rounded-md bg-emerald-100 text-wa-header shrink-0">
                 <Briefcase className="w-3.5 h-3.5" />
               </div>
               <div className="min-w-0">
-                <div className="font-semibold text-xs text-slate-900 truncate">{job.title}</div>
-                <div className="text-[11px] text-slate-600 truncate">
+                <div className="font-semibold text-xs text-slate-900 break-words">{job.title}</div>
+                <div className="text-[11px] text-slate-600 break-words">
                   {job.company} &middot; {job.location}
                 </div>
               </div>
