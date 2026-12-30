@@ -173,6 +173,10 @@ class MeteredGeminiClient:
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
+        if model_id.startswith("gemini-3") and self.settings.gemini_thinking_level:
+            payload["generationConfig"]["thinkingConfig"] = {
+                "thinkingLevel": self.settings.gemini_thinking_level
+            }
 
         last_err: Optional[Exception] = None
         data: Dict[str, Any] = {}
@@ -201,7 +205,9 @@ class MeteredGeminiClient:
 
         usage = data.get("usageMetadata") or {}
         in_tok = int(usage.get("promptTokenCount") or approximate_token_count(system_instruction + prompt))
-        out_tok = int(usage.get("candidatesTokenCount") or approximate_token_count(text))
+        cand_tok = int(usage.get("candidatesTokenCount") or approximate_token_count(text))
+        thought_tok = int(usage.get("thoughtsTokenCount") or 0)
+        out_tok = cand_tok + thought_tok
 
         cost, rec_id = self._record_usage(
             db, conversation_id, message_id, stage_name, model_id, in_tok, out_tok, latency_ms
@@ -240,10 +246,12 @@ class MeteredGeminiClient:
             return vec
 
         url = f"{self.BASE_URL}/{model_id}:embedContent?key={self.settings.gemini_api_key}"
-        payload = {
+        payload: Dict[str, Any] = {
             "model": f"models/{model_id}",
             "content": {"parts": [{"text": text[:6000]}]},
         }
+        if model_id.startswith("gemini-embedding") and self.settings.gemini_embed_dimensions > 0:
+            payload["outputDimensionality"] = self.settings.gemini_embed_dimensions
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 resp = client.post(url, json=payload)

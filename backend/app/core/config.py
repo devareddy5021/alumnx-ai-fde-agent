@@ -14,12 +14,14 @@ load_dotenv()
 
 
 DEFAULT_PRICING: Dict[str, Dict[str, float]] = {
+    "gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50},
     "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
     "gemini-3.5-flash": {"input": 0.50, "output": 3.00},
     "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40},
     "gemini-2.5-flash": {"input": 0.15, "output": 0.60},
     "gemini-2.0-flash": {"input": 0.10, "output": 0.40},
     "gemini-1.5-flash": {"input": 0.075, "output": 0.30},
+    "gemini-embedding-2": {"input": 0.20, "output": 0.0},
     "gemini-embedding-001": {"input": 0.15, "output": 0.0},
     "text-embedding-004": {"input": 0.025, "output": 0.0},
 }
@@ -85,10 +87,16 @@ class Settings:
 
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
     gemini_model_id: str = field(
-        default_factory=lambda: os.getenv("GEMINI_MODEL_ID", "gemini-3.5-flash-lite").strip()
+        default_factory=lambda: os.getenv("GEMINI_MODEL_ID", "gemini-3.1-flash-lite").strip()
     )
     gemini_embed_model_id: str = field(
-        default_factory=lambda: os.getenv("GEMINI_EMBED_MODEL_ID", "gemini-embedding-001").strip()
+        default_factory=lambda: os.getenv("GEMINI_EMBED_MODEL_ID", "gemini-embedding-2").strip()
+    )
+    gemini_embed_dimensions: int = field(
+        default_factory=lambda: int(os.getenv("GEMINI_EMBED_DIMENSIONS", "768"))
+    )
+    gemini_thinking_level: str = field(
+        default_factory=lambda: os.getenv("GEMINI_THINKING_LEVEL", "minimal").strip().lower()
     )
     model_pricing: Dict[str, Dict[str, float]] = field(default_factory=_parse_pricing)
     usd_to_inr_rate: float = field(
