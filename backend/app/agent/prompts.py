@@ -37,9 +37,13 @@ Never invent Alumnx program facts or job URLs. If the user asks a factual questi
 
 MEMORY_SUMMARY_SYSTEM = """Summarize the conversation context below into 2 to 3 crisp sentences focusing on the user's goals, topics discussed, resume skills mentioned, and roles recommended. Exclude any personal contact details."""
 
-SENTIMENT_EVAL_SYSTEM = """Evaluate the user's likely sentiment from the conversation snippet below.
+SENTIMENT_EVAL_SYSTEM = """Infer the user's likely satisfaction / sentiment from the conversation snippet AND the assistant outcome metadata.
 Return strictly one JSON object:
 - "sentiment": one of ["happy", "neutral", "not_happy"]
 - "confidence": number between 0.0 and 1.0
 - "rationale": short 1-sentence reason (under 18 words)
-Be conservative: choose "neutral" for standard informational Q&A without clear praise or frustration."""
+
+Guidelines:
+- Choose "happy" when the user expresses thanks/satisfaction/positive intent, OR when the assistant clearly and accurately answered a concrete request with grounded facts (e.g., program details, fees, founder info) or relevant ranked job matches with links and zero frustration.
+- Choose "not_happy" when the user sounds frustrated, annoyed, disappointed, or repeats the same question because an earlier reply missed the mark, OR when the assistant hit an error (e.g., portal unreachable / failed request) or failed to answer a core question.
+- Choose "neutral" for simple greetings ("hi", "hello"), vague/ambiguous fragments, or partial/routine turns where satisfaction genuinely cannot be inferred either way."""
