@@ -8,7 +8,7 @@ import JobCards from "./JobCards";
 
 interface MessageBubbleProps {
   message: ChatMessage;
-  onFeedback: (messageId: string, sentiment: Sentiment) => void;
+  onFeedback: (messageId: string, sentiment: Sentiment | null) => void;
 }
 
 function formatTime(iso?: string | null): string {
@@ -145,8 +145,12 @@ export default function MessageBubble({ message, onFeedback }: MessageBubbleProp
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => onFeedback(message.id, opt.id)}
-                  title={`Rate: ${opt.label} (Human Provided)`}
+                  onClick={() => onFeedback(message.id, active ? null : opt.id)}
+                  title={
+                    active
+                      ? `Selected: ${opt.label} — click again to clear`
+                      : `Rate: ${opt.label} (Human Provided)`
+                  }
                   className={`text-[10.5px] px-2 py-0.5 rounded-full border transition ${
                     active
                       ? "bg-emerald-100 border-emerald-400 text-emerald-900 font-semibold"
