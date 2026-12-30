@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Paperclip, Send } from "lucide-react";
+import { Loader2, Menu, Paperclip, Send } from "lucide-react";
 import AuthModal from "@/components/AuthModal";
 import ChatSidebar from "@/components/ChatSidebar";
 import MessageBubble from "@/components/MessageBubble";
@@ -19,6 +19,7 @@ export default function HomePage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const skipLoadIdRef = useRef<string | null>(null);
@@ -212,11 +213,13 @@ export default function HomePage() {
   }
 
   return (
-    <div className="h-screen flex overflow-hidden bg-slate-200">
+    <div className="h-[100dvh] flex overflow-hidden bg-slate-200">
       <ChatSidebar
         user={user}
         conversations={conversations}
         activeId={activeId}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         onSelect={setActiveId}
         onNew={handleNewChat}
         onDelete={handleDeleteChat}
@@ -226,23 +229,34 @@ export default function HomePage() {
           setConversations([]);
           setActiveId(null);
           setMessages([]);
+          setMobileMenuOpen(false);
         }}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
         {/* WhatsApp-style header */}
-        <header className="h-14 bg-wa-header text-white px-4 flex items-center justify-between shadow-sm shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-white text-wa-header font-bold text-base flex items-center justify-center shrink-0">
+        <header className="h-14 bg-wa-header text-white px-2.5 sm:px-4 flex items-center justify-between gap-2 shadow-sm shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open chats menu"
+              className="p-1.5 -ml-0.5 rounded-full hover:bg-white/15 md:hidden shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-wa-header font-bold text-sm sm:text-base flex items-center justify-center shrink-0">
               A
             </div>
             <div className="min-w-0">
-              <div className="font-semibold text-sm truncate">Alumnx AI Labs Assistant</div>
-              <div className="text-[11px] text-emerald-100">online &middot; Knowledge Base &amp; Jobs MCP</div>
+              <div className="font-semibold text-[13px] sm:text-sm truncate">Alumnx AI Assistant</div>
+              <div className="text-[10.5px] sm:text-[11px] text-emerald-100 truncate">
+                online<span className="hidden sm:inline"> &middot; Knowledge Base &amp; Jobs MCP</span>
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] bg-black/20 px-3 py-1 rounded-full font-mono">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px] bg-black/20 px-2 sm:px-3 py-1 rounded-full font-mono shrink-0">
             <span>{totals.total_tokens.toLocaleString()} tok</span>
             <span className="opacity-60">|</span>
             <span>{formatINR(totals.cost_usd)}</span>
@@ -250,7 +264,7 @@ export default function HomePage() {
         </header>
 
         {/* Message feed */}
-        <section className="flex-1 overflow-y-auto wa-wallpaper px-4 sm:px-8 py-4 space-y-3">
+        <section className="flex-1 overflow-y-auto overflow-x-hidden wa-wallpaper px-2.5 sm:px-8 py-3 sm:py-4 space-y-3">
           {messages.length === 0 && (
             <div className="max-w-lg mx-auto mt-10 bg-white/95 rounded-xl border border-slate-200 p-5 shadow-sm text-center">
               <h2 className="font-bold text-slate-900 text-base">Welcome to Alumnx AI Labs Assistant</h2>
@@ -326,8 +340,8 @@ export default function HomePage() {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Type a message or attach your resume (PDF / DOCX)..."
-            className="flex-1 rounded-full bg-white border border-slate-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-wa-teal"
+            placeholder="Message or attach PDF/DOCX..."
+            className="flex-1 min-w-0 rounded-full bg-white border border-slate-200 px-3.5 sm:px-4 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-wa-teal"
           />
 
           <button
