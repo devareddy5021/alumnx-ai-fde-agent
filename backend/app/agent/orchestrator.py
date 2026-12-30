@@ -587,14 +587,25 @@ class AgentOrchestrator:
             return None
 
         history = _format_history_window(db, conv.id, limit_turns=3)
+        meta = msg.metadata_json or {}
+        outcome_hints = {
+            "route": meta.get("route"),
+            "grounded": meta.get("grounded"),
+            "abstained": meta.get("abstained"),
+            "jobs_returned": len(meta.get("jobs") or []),
+            "has_error": bool(meta.get("mcp_error")),
+        }
         try:
             resp = self.llm.generate(
-                prompt=f"<conversation_snippet>\n{history}\n</conversation_snippet>",
+                prompt=(
+                    f"<assistant_outcome>{json.dumps(outcome_hints)}</assistant_outcome>\n"
+                    f"<conversation_snippet>\n{history}\n</conversation_snippet>"
+                ),
                 stage_name="sentiment_eval",
                 system_instruction=prompts.SENTIMENT_EVAL_SYSTEM,
                 json_mode=True,
                 temperature=0.0,
-                max_output_tokens=120,
+                max_output_tokens=180,
                 db=db,
                 conversation_id=conv.id,
                 message_id=msg.id,
