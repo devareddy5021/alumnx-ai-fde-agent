@@ -132,6 +132,11 @@ export const api = {
       }
     ),
 
+  clearFeedback: (messageId: string) =>
+    apiFetch<{ message_id: string; cleared: boolean }>(`/api/messages/${messageId}/feedback`, {
+      method: "DELETE",
+    }),
+
   getAdminAnalytics: (days = 30, source?: FeedbackSource) => {
     const qs = new URLSearchParams({ days: String(days) });
     if (source) qs.set("source", source);
