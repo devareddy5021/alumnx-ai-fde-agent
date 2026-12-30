@@ -77,7 +77,10 @@ class Settings:
     )
 
     database_url: str = field(
-        default_factory=lambda: os.getenv("DATABASE_URL", "sqlite:///./alumnx_agent.db")
+        default_factory=lambda: os.getenv(
+            "DATABASE_URL",
+            "sqlite:////tmp/alumnx_agent.db" if os.getenv("VERCEL") else "sqlite:///./alumnx_agent.db",
+        )
     )
 
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
