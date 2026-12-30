@@ -67,7 +67,7 @@ export default function MessageBubble({ message, onFeedback }: MessageBubbleProp
   if (isUser) {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[78%] rounded-2xl rounded-tr-sm bg-wa-bubbleOut px-3.5 py-2 shadow-sm border border-emerald-200/70">
+        <div className="max-w-[90%] sm:max-w-[78%] rounded-2xl rounded-tr-sm bg-wa-bubbleOut px-3 sm:px-3.5 py-2 shadow-sm border border-emerald-200/70 break-words">
           {resumeMeta && (
             <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 border border-emerald-200">
               <div className="px-2 py-1 rounded bg-red-600 text-white text-[10px] font-bold uppercase">
@@ -94,7 +94,7 @@ export default function MessageBubble({ message, onFeedback }: MessageBubbleProp
 
   return (
     <div className="flex justify-start">
-      <div className="max-w-[84%] rounded-2xl rounded-tl-sm bg-white px-3.5 py-2.5 shadow-sm border border-slate-200/80">
+      <div className="max-w-[94%] sm:max-w-[84%] rounded-2xl rounded-tl-sm bg-white px-3 sm:px-3.5 py-2.5 shadow-sm border border-slate-200/80 break-words overflow-hidden">
         <div className="text-[13px] text-slate-800 leading-relaxed whitespace-pre-wrap">
           {renderText(message.content)}
         </div>
