@@ -16,9 +16,16 @@ _SessionLocal = None
 
 
 def _normalize_db_url(url: str) -> str:
-    if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql://", 1)
-    return url
+    cleaned = url.strip().strip('"').strip("'")
+    if cleaned.startswith("postgres://"):
+        cleaned = cleaned.replace("postgres://", "postgresql://", 1)
+    # Use psycopg2 driver explicitly if psycopg (v3) isn't installed on this runtime
+    if cleaned.startswith("postgresql://"):
+        try:
+            import psycopg  # noqa: F401
+        except ImportError:
+            cleaned = cleaned.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return cleaned
 
 
 def get_engine():
