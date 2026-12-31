@@ -78,11 +78,30 @@ def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
 class MeteredGeminiClient:
     """Thin REST wrapper around Gemini generateContent & embedContent with metering."""
 
-    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 
     def __init__(self, timeout_seconds: float = 25.0) -> None:
         self.settings = get_settings()
         self.timeout_seconds = timeout_seconds
+
+    @property
+    def models_base_url(self) -> str:
+        base = (self.settings.gemini_base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
+        if base.endswith("/v1beta/models"):
+            return base
+        if base.endswith("/v1beta"):
+            return f"{base}/models"
+        return f"{base}/v1beta/models"
+
+    @property
+    def is_custom_base_url(self) -> bool:
+        return not self.models_base_url.startswith(self.DEFAULT_BASE_URL)
+
+    def _auth_headers(self) -> Dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.settings.gemini_api_key,
+        }
 
     @property
     def has_live_key(self) -> bool:
@@ -161,7 +180,8 @@ class MeteredGeminiClient:
                 parsed_json=_extract_json_object(text) if json_mode else None,
             )
 
-        url = f"{self.BASE_URL}/{model_id}:generateContent?key={self.settings.gemini_api_key}"
+        url = f"{self.models_base_url}/{model_id}:generateContent"
+        headers = self._auth_headers()
         payload: Dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -183,7 +203,7 @@ class MeteredGeminiClient:
         for attempt in range(2):
             try:
                 with httpx.Client(timeout=self.timeout_seconds) as client:
-                    resp = client.post(url, json=payload)
+                    resp = client.post(url, json=payload, headers=headers)
                 if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
                     time.sleep(1.0)
                     continue
@@ -245,21 +265,33 @@ class MeteredGeminiClient:
             )
             return vec
 
-        url = f"{self.BASE_URL}/{model_id}:embedContent?key={self.settings.gemini_api_key}"
+        url = f"{self.models_base_url}/{model_id}:embedContent"
+        headers = self._auth_headers()
         payload: Dict[str, Any] = {
             "model": f"models/{model_id}",
             "content": {"parts": [{"text": text[:6000]}]},
         }
         if model_id.startswith("gemini-embedding") and self.settings.gemini_embed_dimensions > 0:
             payload["outputDimensionality"] = self.settings.gemini_embed_dimensions
-        try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                resp = client.post(url, json=payload)
-            if resp.status_code >= 400:
-                raise LLMClientError(f"Gemini embed error ({resp.status_code}): {resp.text[:200]}")
-            values = (resp.json().get("embedding") or {}).get("values") or []
-        except (httpx.HTTPError, ValueError) as exc:
-            raise LLMClientError(f"Gemini embedding request failed: {exc}") from exc
+        last_err: Optional[Exception] = None
+        values: List[float] = []
+        for attempt in range(2):
+            try:
+                with httpx.Client(timeout=self.timeout_seconds) as client:
+                    resp = client.post(url, json=payload, headers=headers)
+                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                    time.sleep(2.0 if resp.status_code == 429 else 1.0)
+                    continue
+                if resp.status_code >= 400:
+                    raise LLMClientError(f"Gemini embed error ({resp.status_code}): {resp.text[:200]}")
+                values = (resp.json().get("embedding") or {}).get("values") or []
+                break
+            except (httpx.HTTPError, ValueError) as exc:
+                last_err = exc
+                if attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                raise LLMClientError(f"Gemini embedding request failed: {last_err}") from exc
 
         latency_ms = int((time.monotonic() - start) * 1000)
         self._record_usage(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
@@ -153,7 +154,10 @@ def ingest_text(
         db.query(KBChunk).filter(KBChunk.doc_source == doc_source).delete()
         db.flush()
 
+    pace_seconds = 2.1 if (client.has_live_key and client.is_custom_base_url and len(pairs) > 20) else 0.0
     for idx, (section_title, chunk_text) in enumerate(pairs):
+        if idx > 0 and pace_seconds > 0:
+            time.sleep(pace_seconds)
         embed_input = f"{section_title}\n{chunk_text}"
         vector = client.embed(embed_input, stage_name="kb_embedding")
         db.add(
