@@ -251,6 +251,61 @@ def test_job_ranker_deduplicates_scores_and_preserves_links():
     assert "Photoshop" in ranked[1]["missing_skills"]
 
 
+def test_job_ranker_normalizes_skill_aliases_and_filters_irrelevant():
+    frontend_profile = {
+        "skills": ["React.js", "JavaScript", "TypeScript", "Next.js", "HTML5", "CSS3", "Tailwind CSS"],
+        "years_experience": 1.0,
+        "target_roles": ["Frontend Developer", "React Developer"],
+        "summary": "Frontend engineer specializing in React.js and TypeScript web apps.",
+        "preferred_location": "Hyderabad",
+    }
+    candidates = [
+        {
+            "title": "Software Development Engineer Intern",
+            "company": "Heizen",
+            "location": "Hyderabad, India",
+            "skills": ["JavaScript", "TypeScript", "Next.js", "Python", "React"],
+            "url": "https://alumnx.com/jobs/heizen-1",
+        },
+        {
+            "title": "TV Partner Engineer, YouTube",
+            "company": "Google (YouTube)",
+            "location": "Bengaluru, India",
+            "skills": ["JavaScript", "HTML", "CSS"],
+            "url": "https://alumnx.com/jobs/google-1",
+        },
+        {
+            "title": "AI Automation Engineer",
+            "company": "DataBeat",
+            "location": "Hyderabad, India",
+            "skills": ["Python", "SQL"],
+            "url": "https://alumnx.com/jobs/databeat-1",
+        },
+        {
+            "title": "Founder's Office (AI-Native Operations)",
+            "company": "Bolna",
+            "location": "Bengaluru, India",
+            "skills": ["Operations", "Strategy"],
+            "url": "https://alumnx.com/jobs/bolna-1",
+        },
+    ]
+    ranked = rank_jobs(candidates, frontend_profile, top_n=5, min_score=30, require_relevance=True)
+    titles = [j["title"] for j in ranked]
+    assert "Software Development Engineer Intern" in titles
+    assert "TV Partner Engineer, YouTube" in titles
+    assert "AI Automation Engineer" not in titles
+    assert "Founder's Office (AI-Native Operations)" not in titles
+
+    heizen = next(j for j in ranked if j["company"] == "Heizen")
+    assert "React" in heizen["matched_skills"]
+    assert "React" not in heizen["missing_skills"]
+    assert "Python" in heizen["missing_skills"]
+
+    google = next(j for j in ranked if j["company"] == "Google (YouTube)")
+    assert {"JavaScript", "HTML", "CSS"} <= set(google["matched_skills"])
+    assert google["missing_skills"] == []
+
+
 # -------------------- Knowledge Base Chunking & Hybrid Search --------------------
 
 def test_kb_chunking_retrieval_and_abstention(db_session):

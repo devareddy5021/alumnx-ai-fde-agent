@@ -374,7 +374,13 @@ class AgentOrchestrator:
             if profile_row
             else {"skills": search_terms, "target_roles": search_terms, "summary": query}
         )
-        ranked = rank_jobs(raw_jobs, profile_dict, top_n=5)
+        ranked = rank_jobs(raw_jobs, profile_dict, top_n=5, min_score=30, require_relevance=True)
+        if not ranked:
+            return (
+                f"I searched Alumnx Jobs for **{', '.join(search_terms)}**, but none of the current openings "
+                "closely matched your skills or target role. Try a broader keyword or upload your resume!",
+                {"jobs": [], "search_keywords": search_terms},
+            )
         reply = (
             f"I found {len(ranked)} relevant role(s) on the Alumnx Jobs portal for "
             f"**{', '.join(search_terms)}**, ranked by skill overlap, relevance, experience, and location:"
@@ -532,6 +538,8 @@ class AgentOrchestrator:
                     "preferred_location": profile_row.preferred_location,
                 },
                 top_n=5,
+                min_score=30,
+                require_relevance=True,
             )
 
             skills_preview = ", ".join(profile_row.extracted_skills[:8]) or "your listed background"
@@ -554,7 +562,7 @@ class AgentOrchestrator:
                 reason_tail = (
                     f"\n\n*Portal note:* {mcp_error}"
                     if mcp_error
-                    else "\n\nNo matching roles were returned right now."
+                    else "\n\nNo closely matching roles are currently open on the Alumnx Jobs portal for your skill set."
                 )
                 reply_text = (
                     f"I analyzed **{parsed.filename}**{privacy_note}\n\n"
