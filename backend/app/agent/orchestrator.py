@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.agent import prompts
 from app.core.config import get_settings
+from app.core.tracing import trace_span
 from app.db.models import Conversation, Feedback, LLMCall, Message, ResumeProfile
 from app.services.job_ranker import rank_jobs
 from app.services.kb_service import has_sufficient_evidence, hybrid_search
@@ -177,72 +178,90 @@ class AgentOrchestrator:
         if conv.title == "New conversation":
             conv.title = (clean_text[:52] + "...") if len(clean_text) > 52 else clean_text
 
-        routing = self._route_intent(db, conv, user_msg, recent_before)
-        user_msg.question_category = routing["question_category"]
+        with trace_span(
+            "agent.text_message",
+            run_type="chain",
+            inputs={"user_message": clean_text},
+            metadata={"conversation_id": conv.id, "user_id": conv.user_id},
+            tags=["agent", "text_message"],
+        ) as span:
+            routing = self._route_intent(db, conv, user_msg, recent_before)
+            user_msg.question_category = routing["question_category"]
 
-        # Create assistant message placeholder so all downstream LLM calls link cleanly to it
-        assistant_msg = Message(
-            conversation_id=conv.id,
-            role="assistant",
-            content="",
-            question_category=routing["question_category"],
-            metadata_json={},
-        )
-        db.add(assistant_msg)
-        db.flush()
-
-        meta: Dict[str, Any] = {"route": routing["route"]}
-        latest_profile_row = (
-            db.query(ResumeProfile)
-            .filter(ResumeProfile.conversation_id == conv.id)
-            .order_by(ResumeProfile.created_at.desc())
-            .first()
-        )
-
-        if routing["route"] == "job_search":
-            reply_text, job_meta = self._handle_keyword_job_search(
-                db, conv, assistant_msg, clean_text, routing["keywords"], latest_profile_row
+            # Create assistant message placeholder so all downstream LLM calls link cleanly to it
+            assistant_msg = Message(
+                conversation_id=conv.id,
+                role="assistant",
+                content="",
+                question_category=routing["question_category"],
+                metadata_json={},
             )
-            meta.update(job_meta)
-        elif routing["route"] == "follow_up":
-            reply_text = self._handle_follow_up(
-                db, conv, assistant_msg, clean_text, recent_before, latest_profile_row
-            )
-        else:
-            reply_text, kb_meta = self._handle_kb_question(
-                db, conv, assistant_msg, clean_text, recent_before
-            )
-            meta.update(kb_meta)
+            db.add(assistant_msg)
+            db.flush()
 
-        assistant_msg.content = reply_text
-        assistant_msg.metadata_json = meta
-        conv.updated_at = datetime.now(timezone.utc)
-        self._maybe_update_summary(db, conv)
-        db.commit()
+            meta: Dict[str, Any] = {"route": routing["route"]}
+            latest_profile_row = (
+                db.query(ResumeProfile)
+                .filter(ResumeProfile.conversation_id == conv.id)
+                .order_by(ResumeProfile.created_at.desc())
+                .first()
+            )
 
-        # Re-link routing call usage summary onto response payload (keeps per-turn totals honest)
-        turn_calls = db.query(LLMCall).filter(LLMCall.message_id.in_([user_msg.id, assistant_msg.id])).all()
-        turn_usage = {
-            "input_tokens": sum(int(c.input_tokens or 0) for c in turn_calls),
-            "output_tokens": sum(int(c.output_tokens or 0) for c in turn_calls),
-            "cost_usd": round(sum(float(c.estimated_cost_usd or 0.0) for c in turn_calls), 8),
-            "stages": [
+            if routing["route"] == "job_search":
+                reply_text, job_meta = self._handle_keyword_job_search(
+                    db, conv, assistant_msg, clean_text, routing["keywords"], latest_profile_row
+                )
+                meta.update(job_meta)
+            elif routing["route"] == "follow_up":
+                reply_text = self._handle_follow_up(
+                    db, conv, assistant_msg, clean_text, recent_before, latest_profile_row
+                )
+            else:
+                reply_text, kb_meta = self._handle_kb_question(
+                    db, conv, assistant_msg, clean_text, recent_before
+                )
+                meta.update(kb_meta)
+
+            assistant_msg.content = reply_text
+            assistant_msg.metadata_json = meta
+            conv.updated_at = datetime.now(timezone.utc)
+            self._maybe_update_summary(db, conv)
+            db.commit()
+
+            # Re-link routing call usage summary onto response payload (keeps per-turn totals honest)
+            turn_calls = db.query(LLMCall).filter(LLMCall.message_id.in_([user_msg.id, assistant_msg.id])).all()
+            turn_usage = {
+                "input_tokens": sum(int(c.input_tokens or 0) for c in turn_calls),
+                "output_tokens": sum(int(c.output_tokens or 0) for c in turn_calls),
+                "cost_usd": round(sum(float(c.estimated_cost_usd or 0.0) for c in turn_calls), 8),
+                "stages": [
+                    {
+                        "stage": c.stage_name,
+                        "model": c.model_name,
+                        "input_tokens": int(c.input_tokens or 0),
+                        "output_tokens": int(c.output_tokens or 0),
+                        "cost_usd": round(float(c.estimated_cost_usd or 0.0), 8),
+                        "latency_ms": int(c.latency_ms or 0),
+                    }
+                    for c in turn_calls
+                ],
+            }
+            span.set_outputs(
                 {
-                    "stage": c.stage_name,
-                    "model": c.model_name,
-                    "input_tokens": int(c.input_tokens or 0),
-                    "output_tokens": int(c.output_tokens or 0),
-                    "cost_usd": round(float(c.estimated_cost_usd or 0.0), 8),
-                    "latency_ms": int(c.latency_ms or 0),
+                    "route": routing["route"],
+                    "question_category": routing["question_category"],
+                    "reply": reply_text[:1000],
+                    "grounded": meta.get("grounded"),
+                    "abstained": meta.get("abstained"),
+                    "jobs_returned": len(meta.get("jobs") or []),
+                    "total_cost_usd": turn_usage["cost_usd"],
                 }
-                for c in turn_calls
-            ],
-        }
-        return {
-            "user_message": _serialize_message(user_msg, {}),
-            "assistant_message": _serialize_message(assistant_msg, turn_usage),
-            "conversation_title": conv.title,
-        }
+            )
+            return {
+                "user_message": _serialize_message(user_msg, {}),
+                "assistant_message": _serialize_message(assistant_msg, turn_usage),
+                "conversation_title": conv.title,
+            }
 
     def _handle_kb_question(
         self,
@@ -436,130 +455,150 @@ class AgentOrchestrator:
         db.add(assistant_msg)
         db.flush()
 
-        # Stage 2B: Extract structured profile from REDACTED text only
-        profile_data: Dict[str, Any] = {}
-        try:
-            extract_resp = self.llm.generate(
-                prompt=f"<resume_data>\n{parsed.redacted_text[:9000]}\n</resume_data>",
-                stage_name="resume_extraction",
-                system_instruction=prompts.RESUME_EXTRACT_SYSTEM,
-                json_mode=True,
-                temperature=0.1,
-                max_output_tokens=450,
-                db=db,
-                conversation_id=conv.id,
-                message_id=assistant_msg.id,
-            )
-            if extract_resp.parsed_json:
-                profile_data = extract_resp.parsed_json
-        except LLMClientError:
-            profile_data = {}
-
-        if not profile_data.get("skills"):
-            fallback = _fallback_extract_profile(parsed.redacted_text)
-            for k, v in fallback.items():
-                if not profile_data.get(k):
-                    profile_data[k] = v
-
-        # Save non-PII structured profile ONLY (raw PDF/DOCX bytes are discarded!)
-        profile_row = ResumeProfile(
-            user_id=conv.user_id,
-            conversation_id=conv.id,
-            filename=parsed.filename,
-            summary=str(profile_data.get("summary") or "")[:600],
-            extracted_skills=[str(s) for s in (profile_data.get("skills") or [])][:20],
-            years_experience=float(profile_data["years_experience"])
-            if profile_data.get("years_experience") is not None
-            else None,
-            education=str(profile_data.get("education") or "")[:255] or None,
-            target_roles=[str(r) for r in (profile_data.get("target_roles") or [])][:3],
-            preferred_location=str(profile_data.get("preferred_location") or "")[:120] or None,
-        )
-        db.add(profile_row)
-        db.flush()
-
-        # Stage 3B: Query BOTH allowlisted read-only MCP tools with redacted text & target roles
-        candidates: List[Dict[str, Any]] = []
-        mcp_error: Optional[str] = None
-        try:
-            candidates.extend(self.mcp.search_jobs_by_resume(parsed.redacted_text))
-        except MCPConnectionError as exc:
-            mcp_error = str(exc)
-
-        for role in (profile_row.target_roles or [])[:2]:
+        with trace_span(
+            "agent.resume_upload",
+            run_type="chain",
+            inputs={
+                "filename": parsed.filename,
+                "redacted_text_preview": parsed.redacted_text[:500],
+                "redaction_counts": parsed.redaction_counts,
+            },
+            metadata={"conversation_id": conv.id, "user_id": conv.user_id, "pii_redacted": True},
+            tags=["agent", "resume_upload"],
+        ) as span:
+            # Stage 2B: Extract structured profile from REDACTED text only
+            profile_data: Dict[str, Any] = {}
             try:
-                candidates.extend(self.mcp.search_jobs_by_keyword(role))
+                extract_resp = self.llm.generate(
+                    prompt=f"<resume_data>\n{parsed.redacted_text[:9000]}\n</resume_data>",
+                    stage_name="resume_extraction",
+                    system_instruction=prompts.RESUME_EXTRACT_SYSTEM,
+                    json_mode=True,
+                    temperature=0.1,
+                    max_output_tokens=450,
+                    db=db,
+                    conversation_id=conv.id,
+                    message_id=assistant_msg.id,
+                )
+                if extract_resp.parsed_json:
+                    profile_data = extract_resp.parsed_json
+            except LLMClientError:
+                profile_data = {}
+
+            if not profile_data.get("skills"):
+                fallback = _fallback_extract_profile(parsed.redacted_text)
+                for k, v in fallback.items():
+                    if not profile_data.get(k):
+                        profile_data[k] = v
+
+            # Save non-PII structured profile ONLY (raw PDF/DOCX bytes are discarded!)
+            profile_row = ResumeProfile(
+                user_id=conv.user_id,
+                conversation_id=conv.id,
+                filename=parsed.filename,
+                summary=str(profile_data.get("summary") or "")[:600],
+                extracted_skills=[str(s) for s in (profile_data.get("skills") or [])][:20],
+                years_experience=float(profile_data["years_experience"])
+                if profile_data.get("years_experience") is not None
+                else None,
+                education=str(profile_data.get("education") or "")[:255] or None,
+                target_roles=[str(r) for r in (profile_data.get("target_roles") or [])][:3],
+                preferred_location=str(profile_data.get("preferred_location") or "")[:120] or None,
+            )
+            db.add(profile_row)
+            db.flush()
+
+            # Stage 3B: Query BOTH allowlisted read-only MCP tools with redacted text & target roles
+            candidates: List[Dict[str, Any]] = []
+            mcp_error: Optional[str] = None
+            try:
+                candidates.extend(self.mcp.search_jobs_by_resume(parsed.redacted_text))
             except MCPConnectionError as exc:
-                mcp_error = mcp_error or str(exc)
+                mcp_error = str(exc)
 
-        ranked = rank_jobs(
-            candidates,
-            {
-                "skills": profile_row.extracted_skills,
-                "years_experience": profile_row.years_experience,
-                "target_roles": profile_row.target_roles,
-                "summary": profile_row.summary,
-                "preferred_location": profile_row.preferred_location,
-            },
-            top_n=5,
-        )
+            for role in (profile_row.target_roles or [])[:2]:
+                try:
+                    candidates.extend(self.mcp.search_jobs_by_keyword(role))
+                except MCPConnectionError as exc:
+                    mcp_error = mcp_error or str(exc)
 
-        skills_preview = ", ".join(profile_row.extracted_skills[:8]) or "your listed background"
-        roles_preview = ", ".join(profile_row.target_roles[:3]) or "relevant AI/tech roles"
-        redacted_total = sum(parsed.redaction_counts.values())
-        privacy_note = (
-            f" ({redacted_total} personal contact item(s) redacted before searching the portal; raw file not stored.)"
-            if redacted_total > 0
-            else " (Raw file parsed in memory and not stored.)"
-        )
-
-        if ranked:
-            reply_text = (
-                f"Thanks for sharing **{parsed.filename}**! I analyzed your profile{privacy_note}\n\n"
-                f"**Key skills:** {skills_preview}\n"
-                f"**Target roles:** {roles_preview}\n\n"
-                f"Here are your **top {len(ranked)} ranked job matches** from the Alumnx Jobs portal:"
-            )
-        else:
-            reason_tail = (
-                f"\n\n*Portal note:* {mcp_error}"
-                if mcp_error
-                else "\n\nNo matching roles were returned right now."
-            )
-            reply_text = (
-                f"I analyzed **{parsed.filename}**{privacy_note}\n\n"
-                f"**Key skills:** {skills_preview}\n"
-                f"**Target roles:** {roles_preview}"
-                f"{reason_tail}\n\n"
-                "I never invent job links — once the portal is connected and returns results, matches will appear right here."
+            ranked = rank_jobs(
+                candidates,
+                {
+                    "skills": profile_row.extracted_skills,
+                    "years_experience": profile_row.years_experience,
+                    "target_roles": profile_row.target_roles,
+                    "summary": profile_row.summary,
+                    "preferred_location": profile_row.preferred_location,
+                },
+                top_n=5,
             )
 
-        meta = {
-            "route": "resume_upload",
-            "profile": {
-                "filename": profile_row.filename,
-                "summary": profile_row.summary,
-                "skills": profile_row.extracted_skills,
-                "years_experience": profile_row.years_experience,
-                "education": profile_row.education,
-                "target_roles": profile_row.target_roles,
-                "preferred_location": profile_row.preferred_location,
-            },
-            "jobs": ranked,
-            "redaction_counts": parsed.redaction_counts,
-            "mcp_error": mcp_error,
-        }
-        assistant_msg.content = reply_text
-        assistant_msg.metadata_json = meta
-        conv.updated_at = datetime.now(timezone.utc)
-        db.commit()
+            skills_preview = ", ".join(profile_row.extracted_skills[:8]) or "your listed background"
+            roles_preview = ", ".join(profile_row.target_roles[:3]) or "relevant AI/tech roles"
+            redacted_total = sum(parsed.redaction_counts.values())
+            privacy_note = (
+                f" ({redacted_total} personal contact item(s) redacted before searching the portal; raw file not stored.)"
+                if redacted_total > 0
+                else " (Raw file parsed in memory and not stored.)"
+            )
 
-        usage = _collect_message_usage(db, assistant_msg.id)
-        return {
-            "user_message": _serialize_message(user_msg, {}),
-            "assistant_message": _serialize_message(assistant_msg, usage),
-            "conversation_title": conv.title,
-        }
+            if ranked:
+                reply_text = (
+                    f"Thanks for sharing **{parsed.filename}**! I analyzed your profile{privacy_note}\n\n"
+                    f"**Key skills:** {skills_preview}\n"
+                    f"**Target roles:** {roles_preview}\n\n"
+                    f"Here are your **top {len(ranked)} ranked job matches** from the Alumnx Jobs portal:"
+                )
+            else:
+                reason_tail = (
+                    f"\n\n*Portal note:* {mcp_error}"
+                    if mcp_error
+                    else "\n\nNo matching roles were returned right now."
+                )
+                reply_text = (
+                    f"I analyzed **{parsed.filename}**{privacy_note}\n\n"
+                    f"**Key skills:** {skills_preview}\n"
+                    f"**Target roles:** {roles_preview}"
+                    f"{reason_tail}\n\n"
+                    "I never invent job links — once the portal is connected and returns results, matches will appear right here."
+                )
+
+            meta = {
+                "route": "resume_upload",
+                "profile": {
+                    "filename": profile_row.filename,
+                    "summary": profile_row.summary,
+                    "skills": profile_row.extracted_skills,
+                    "years_experience": profile_row.years_experience,
+                    "education": profile_row.education,
+                    "target_roles": profile_row.target_roles,
+                    "preferred_location": profile_row.preferred_location,
+                },
+                "jobs": ranked,
+                "redaction_counts": parsed.redaction_counts,
+                "mcp_error": mcp_error,
+            }
+            assistant_msg.content = reply_text
+            assistant_msg.metadata_json = meta
+            conv.updated_at = datetime.now(timezone.utc)
+            db.commit()
+
+            usage = _collect_message_usage(db, assistant_msg.id)
+            span.set_outputs(
+                {
+                    "skills_count": len(profile_row.extracted_skills or []),
+                    "target_roles": profile_row.target_roles,
+                    "jobs_ranked": len(ranked),
+                    "mcp_error": mcp_error,
+                    "total_cost_usd": usage["cost_usd"],
+                }
+            )
+            return {
+                "user_message": _serialize_message(user_msg, {}),
+                "assistant_message": _serialize_message(assistant_msg, usage),
+                "conversation_title": conv.title,
+            }
 
     def evaluate_sentiment_if_missing(self, db: Session, message_id: str) -> Optional[Feedback]:
         """Async post-response evaluator: stores `ai_evaluated` ONLY when no human rating exists."""
@@ -595,45 +634,54 @@ class AgentOrchestrator:
             "jobs_returned": len(meta.get("jobs") or []),
             "has_error": bool(meta.get("mcp_error")),
         }
-        try:
-            resp = self.llm.generate(
-                prompt=(
-                    f"<assistant_outcome>{json.dumps(outcome_hints)}</assistant_outcome>\n"
-                    f"<conversation_snippet>\n{history}\n</conversation_snippet>"
-                ),
-                stage_name="sentiment_eval",
-                system_instruction=prompts.SENTIMENT_EVAL_SYSTEM,
-                json_mode=True,
-                temperature=0.0,
-                max_output_tokens=180,
-                db=db,
+        with trace_span(
+            "agent.sentiment_eval",
+            run_type="chain",
+            inputs={"message_id": message_id, "outcome_hints": outcome_hints},
+            metadata={"conversation_id": conv.id},
+            tags=["agent", "sentiment_eval"],
+        ) as span:
+            try:
+                resp = self.llm.generate(
+                    prompt=(
+                        f"<assistant_outcome>{json.dumps(outcome_hints)}</assistant_outcome>\n"
+                        f"<conversation_snippet>\n{history}\n</conversation_snippet>"
+                    ),
+                    stage_name="sentiment_eval",
+                    system_instruction=prompts.SENTIMENT_EVAL_SYSTEM,
+                    json_mode=True,
+                    temperature=0.0,
+                    max_output_tokens=180,
+                    db=db,
+                    conversation_id=conv.id,
+                    message_id=msg.id,
+                )
+                parsed = resp.parsed_json or {}
+            except LLMClientError:
+                span.set_outputs({"skipped": True, "reason": "llm_error"})
+                return None
+
+            sentiment = str(parsed.get("sentiment") or "neutral").strip().lower()
+            if sentiment not in VALID_SENTIMENTS:
+                sentiment = "neutral"
+            confidence = parsed.get("confidence")
+            try:
+                conf_float = max(0.0, min(1.0, float(confidence))) if confidence is not None else None
+            except (TypeError, ValueError):
+                conf_float = None
+
+            row = Feedback(
                 conversation_id=conv.id,
                 message_id=msg.id,
+                sentiment=sentiment,
+                source="ai_evaluated",
+                confidence=conf_float,
+                rationale=str(parsed.get("rationale") or "")[:255] or None,
             )
-            parsed = resp.parsed_json or {}
-        except LLMClientError:
-            return None
-
-        sentiment = str(parsed.get("sentiment") or "neutral").strip().lower()
-        if sentiment not in VALID_SENTIMENTS:
-            sentiment = "neutral"
-        confidence = parsed.get("confidence")
-        try:
-            conf_float = max(0.0, min(1.0, float(confidence))) if confidence is not None else None
-        except (TypeError, ValueError):
-            conf_float = None
-
-        row = Feedback(
-            conversation_id=conv.id,
-            message_id=msg.id,
-            sentiment=sentiment,
-            source="ai_evaluated",
-            confidence=conf_float,
-            rationale=str(parsed.get("rationale") or "")[:255] or None,
-        )
-        db.add(row)
-        db.commit()
-        return row
+            db.add(row)
+            db.commit()
+            span.set_outputs({"sentiment": sentiment, "confidence": conf_float})
+            return row
 
 
 def _iso_utc(dt: Optional[datetime]) -> Optional[str]:

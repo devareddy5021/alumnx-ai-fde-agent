@@ -32,6 +32,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.core.tracing import configure_langsmith_env, is_langsmith_enabled
 from app.db.database import get_db, get_session_factory, init_db
 from app.db.models import Conversation, Feedback, KBChunk, LLMCall, Message, ResumeProfile, User
 from app.services.analytics_service import get_dashboard_analytics
@@ -64,6 +65,7 @@ def _seed_admin_if_configured() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    configure_langsmith_env()
     init_db()
     _seed_admin_if_configured()
     yield
@@ -176,6 +178,7 @@ def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "gemini_configured": bool(settings.gemini_api_key),
         "gemini_model_id": settings.gemini_model_id,
         "mcp_configured": bool(settings.alumnx_mcp_url),
+        "langsmith_tracing": is_langsmith_enabled(),
         "kb_chunks": kb_count,
     }
 

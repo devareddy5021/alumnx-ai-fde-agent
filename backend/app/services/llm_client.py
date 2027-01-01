@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.pricing import approximate_token_count, estimate_cost_usd
+from app.core.tracing import trace_span
 from app.db.models import LLMCall
 
 
@@ -156,17 +157,128 @@ class MeteredGeminiClient:
         model_id = self.settings.gemini_model_id
         start = time.monotonic()
 
-        if not self.has_live_key:
-            if not self.settings.demo_mode:
-                raise LLMClientError(
-                    "GEMINI_API_KEY is not configured. Set it in your environment or enable DEMO_MODE=true for local testing."
+        with trace_span(
+            f"gemini.{stage_name}",
+            run_type="llm",
+            inputs={
+                "system_instruction": system_instruction[:2000],
+                "prompt": prompt[:6000],
+                "json_mode": json_mode,
+                "temperature": temperature,
+            },
+            metadata={
+                "ls_provider": "google_genai",
+                "ls_model_name": model_id,
+                "stage_name": stage_name,
+                "conversation_id": conversation_id,
+                "message_id": message_id,
+                "demo_mode": not self.has_live_key,
+            },
+            tags=["gemini", stage_name],
+        ) as span:
+            if not self.has_live_key:
+                if not self.settings.demo_mode:
+                    raise LLMClientError(
+                        "GEMINI_API_KEY is not configured. Set it in your environment or enable DEMO_MODE=true for local testing."
+                    )
+                text = self._demo_response(stage_name, prompt, json_mode)
+                in_tok = approximate_token_count(system_instruction + prompt)
+                out_tok = approximate_token_count(text)
+                latency_ms = int((time.monotonic() - start) * 1000)
+                cost, rec_id = self._record_usage(
+                    db, conversation_id, message_id, stage_name, model_id, in_tok, out_tok, latency_ms
                 )
-            text = self._demo_response(stage_name, prompt, json_mode)
-            in_tok = approximate_token_count(system_instruction + prompt)
-            out_tok = approximate_token_count(text)
+                span.set_outputs(
+                    {
+                        "text": text[:6000],
+                        "usage_metadata": {
+                            "input_tokens": in_tok,
+                            "output_tokens": out_tok,
+                            "total_tokens": in_tok + out_tok,
+                        },
+                    }
+                )
+                span.add_metadata({"estimated_cost_usd": cost, "latency_ms": latency_ms})
+                return MeteredResponse(
+                    text=text,
+                    model_name=model_id,
+                    stage_name=stage_name,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    estimated_cost_usd=cost,
+                    latency_ms=latency_ms,
+                    usage_record_id=rec_id,
+                    parsed_json=_extract_json_object(text) if json_mode else None,
+                )
+
+            url = f"{self.models_base_url}/{model_id}:generateContent"
+            headers = self._auth_headers()
+            payload: Dict[str, Any] = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_output_tokens,
+                },
+            }
+            if system_instruction:
+                payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+            if json_mode:
+                payload["generationConfig"]["responseMimeType"] = "application/json"
+            if model_id.startswith("gemini-3") and self.settings.gemini_thinking_level:
+                payload["generationConfig"]["thinkingConfig"] = {
+                    "thinkingLevel": self.settings.gemini_thinking_level
+                }
+
+            last_err: Optional[Exception] = None
+            data: Dict[str, Any] = {}
+            for attempt in range(2):
+                try:
+                    with httpx.Client(timeout=self.timeout_seconds) as client:
+                        resp = client.post(url, json=payload, headers=headers)
+                    if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        time.sleep(1.0)
+                        continue
+                    if resp.status_code >= 400:
+                        raise LLMClientError(f"Gemini API error ({resp.status_code}): {resp.text[:300]}")
+                    data = resp.json()
+                    break
+                except (httpx.HTTPError, ValueError) as exc:
+                    last_err = exc
+                    if attempt == 0:
+                        time.sleep(0.8)
+                        continue
+                    raise LLMClientError(f"Gemini request failed: {last_err}") from exc
+
             latency_ms = int((time.monotonic() - start) * 1000)
+            candidates = data.get("candidates") or []
+            parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+            text = "".join(p.get("text", "") for p in parts).strip()
+
+            usage = data.get("usageMetadata") or {}
+            in_tok = int(usage.get("promptTokenCount") or approximate_token_count(system_instruction + prompt))
+            cand_tok = int(usage.get("candidatesTokenCount") or approximate_token_count(text))
+            thought_tok = int(usage.get("thoughtsTokenCount") or 0)
+            out_tok = cand_tok + thought_tok
+
             cost, rec_id = self._record_usage(
                 db, conversation_id, message_id, stage_name, model_id, in_tok, out_tok, latency_ms
+            )
+            span.set_outputs(
+                {
+                    "text": text[:6000],
+                    "usage_metadata": {
+                        "input_tokens": in_tok,
+                        "output_tokens": out_tok,
+                        "total_tokens": in_tok + out_tok,
+                    },
+                }
+            )
+            span.add_metadata(
+                {
+                    "estimated_cost_usd": cost,
+                    "latency_ms": latency_ms,
+                    "thinking_tokens": thought_tok,
+                }
             )
             return MeteredResponse(
                 text=text,
@@ -178,72 +290,8 @@ class MeteredGeminiClient:
                 latency_ms=latency_ms,
                 usage_record_id=rec_id,
                 parsed_json=_extract_json_object(text) if json_mode else None,
+                raw_usage=usage,
             )
-
-        url = f"{self.models_base_url}/{model_id}:generateContent"
-        headers = self._auth_headers()
-        payload: Dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "maxOutputTokens": max_output_tokens,
-            },
-        }
-        if system_instruction:
-            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
-        if json_mode:
-            payload["generationConfig"]["responseMimeType"] = "application/json"
-        if model_id.startswith("gemini-3") and self.settings.gemini_thinking_level:
-            payload["generationConfig"]["thinkingConfig"] = {
-                "thinkingLevel": self.settings.gemini_thinking_level
-            }
-
-        last_err: Optional[Exception] = None
-        data: Dict[str, Any] = {}
-        for attempt in range(2):
-            try:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
-                    resp = client.post(url, json=payload, headers=headers)
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                    time.sleep(1.0)
-                    continue
-                if resp.status_code >= 400:
-                    raise LLMClientError(f"Gemini API error ({resp.status_code}): {resp.text[:300]}")
-                data = resp.json()
-                break
-            except (httpx.HTTPError, ValueError) as exc:
-                last_err = exc
-                if attempt == 0:
-                    time.sleep(0.8)
-                    continue
-                raise LLMClientError(f"Gemini request failed: {last_err}") from exc
-
-        latency_ms = int((time.monotonic() - start) * 1000)
-        candidates = data.get("candidates") or []
-        parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-        text = "".join(p.get("text", "") for p in parts).strip()
-
-        usage = data.get("usageMetadata") or {}
-        in_tok = int(usage.get("promptTokenCount") or approximate_token_count(system_instruction + prompt))
-        cand_tok = int(usage.get("candidatesTokenCount") or approximate_token_count(text))
-        thought_tok = int(usage.get("thoughtsTokenCount") or 0)
-        out_tok = cand_tok + thought_tok
-
-        cost, rec_id = self._record_usage(
-            db, conversation_id, message_id, stage_name, model_id, in_tok, out_tok, latency_ms
-        )
-        return MeteredResponse(
-            text=text,
-            model_name=model_id,
-            stage_name=stage_name,
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            estimated_cost_usd=cost,
-            latency_ms=latency_ms,
-            usage_record_id=rec_id,
-            parsed_json=_extract_json_object(text) if json_mode else None,
-            raw_usage=usage,
-        )
 
     def embed(
         self,
@@ -257,47 +305,83 @@ class MeteredGeminiClient:
         start = time.monotonic()
         in_tok = approximate_token_count(text)
 
-        if not self.has_live_key:
-            vec = _deterministic_embedding(text)
+        with trace_span(
+            f"gemini.{stage_name}",
+            run_type="embedding",
+            inputs={"text_preview": text[:500], "char_count": len(text)},
+            metadata={
+                "ls_provider": "google_genai",
+                "ls_model_name": model_id,
+                "stage_name": stage_name,
+                "conversation_id": conversation_id,
+                "message_id": message_id,
+                "demo_mode": not self.has_live_key,
+            },
+            tags=["embedding", stage_name],
+        ) as span:
+            if not self.has_live_key:
+                vec = _deterministic_embedding(text)
+                latency_ms = int((time.monotonic() - start) * 1000)
+                cost, _ = self._record_usage(
+                    db, conversation_id, message_id, stage_name, model_id, in_tok, 0, latency_ms
+                )
+                span.set_outputs(
+                    {
+                        "dimensions": len(vec),
+                        "usage_metadata": {
+                            "input_tokens": in_tok,
+                            "output_tokens": 0,
+                            "total_tokens": in_tok,
+                        },
+                    }
+                )
+                span.add_metadata({"estimated_cost_usd": cost, "latency_ms": latency_ms})
+                return vec
+
+            url = f"{self.models_base_url}/{model_id}:embedContent"
+            headers = self._auth_headers()
+            payload: Dict[str, Any] = {
+                "model": f"models/{model_id}",
+                "content": {"parts": [{"text": text[:6000]}]},
+            }
+            if model_id.startswith("gemini-embedding") and self.settings.gemini_embed_dimensions > 0:
+                payload["outputDimensionality"] = self.settings.gemini_embed_dimensions
+            last_err: Optional[Exception] = None
+            values: List[float] = []
+            for attempt in range(2):
+                try:
+                    with httpx.Client(timeout=self.timeout_seconds) as client:
+                        resp = client.post(url, json=payload, headers=headers)
+                    if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        time.sleep(2.0 if resp.status_code == 429 else 1.0)
+                        continue
+                    if resp.status_code >= 400:
+                        raise LLMClientError(f"Gemini embed error ({resp.status_code}): {resp.text[:200]}")
+                    values = (resp.json().get("embedding") or {}).get("values") or []
+                    break
+                except (httpx.HTTPError, ValueError) as exc:
+                    last_err = exc
+                    if attempt == 0:
+                        time.sleep(1.0)
+                        continue
+                    raise LLMClientError(f"Gemini embedding request failed: {last_err}") from exc
+
             latency_ms = int((time.monotonic() - start) * 1000)
-            self._record_usage(
+            cost, _ = self._record_usage(
                 db, conversation_id, message_id, stage_name, model_id, in_tok, 0, latency_ms
             )
-            return vec
-
-        url = f"{self.models_base_url}/{model_id}:embedContent"
-        headers = self._auth_headers()
-        payload: Dict[str, Any] = {
-            "model": f"models/{model_id}",
-            "content": {"parts": [{"text": text[:6000]}]},
-        }
-        if model_id.startswith("gemini-embedding") and self.settings.gemini_embed_dimensions > 0:
-            payload["outputDimensionality"] = self.settings.gemini_embed_dimensions
-        last_err: Optional[Exception] = None
-        values: List[float] = []
-        for attempt in range(2):
-            try:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
-                    resp = client.post(url, json=payload, headers=headers)
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                    time.sleep(2.0 if resp.status_code == 429 else 1.0)
-                    continue
-                if resp.status_code >= 400:
-                    raise LLMClientError(f"Gemini embed error ({resp.status_code}): {resp.text[:200]}")
-                values = (resp.json().get("embedding") or {}).get("values") or []
-                break
-            except (httpx.HTTPError, ValueError) as exc:
-                last_err = exc
-                if attempt == 0:
-                    time.sleep(1.0)
-                    continue
-                raise LLMClientError(f"Gemini embedding request failed: {last_err}") from exc
-
-        latency_ms = int((time.monotonic() - start) * 1000)
-        self._record_usage(
-            db, conversation_id, message_id, stage_name, model_id, in_tok, 0, latency_ms
-        )
-        return [float(v) for v in values]
+            span.set_outputs(
+                {
+                    "dimensions": len(values),
+                    "usage_metadata": {
+                        "input_tokens": in_tok,
+                        "output_tokens": 0,
+                        "total_tokens": in_tok,
+                    },
+                }
+            )
+            span.add_metadata({"estimated_cost_usd": cost, "latency_ms": latency_ms})
+            return [float(v) for v in values]
 
     @staticmethod
     def _demo_response(stage_name: str, prompt: str, json_mode: bool) -> str:

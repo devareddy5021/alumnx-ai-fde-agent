@@ -131,6 +131,20 @@ class Settings:
         default_factory=lambda: int(os.getenv("HISTORY_WINDOW_TURNS", "6"))
     )
 
+    # Optional LangSmith observability (never replaces the llm_calls DB ledger)
+    langsmith_tracing: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("LANGSMITH_TRACING"), False)
+    )
+    langsmith_api_key: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_API_KEY", "").strip()
+    )
+    langsmith_project: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_PROJECT", "alumnx-ai-fde-agent").strip()
+    )
+    langsmith_endpoint: str = field(
+        default_factory=lambda: os.getenv("LANGSMITH_ENDPOINT", "https://api.smith.langchain.com").strip()
+    )
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024

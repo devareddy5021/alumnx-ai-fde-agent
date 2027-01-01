@@ -389,3 +389,62 @@ def test_end_to_end_orchestrator_metering_and_reconciliation(db_session):
     assert analytics["kpis"]["total_conversations"] == 1
     assert analytics["kpis"]["total_queries"] == 2
     assert analytics["kpis"]["total_tokens"] == analytics["reconciliation"]["ledger_total_tokens"]
+
+
+# -------------------- LangSmith Tracing Helper --------------------
+
+def test_langsmith_tracing_noop_and_span_recording(monkeypatch):
+    from contextlib import contextmanager
+    from app.core import tracing
+
+    # Disabled by default in test env -> safe no-op
+    monkeypatch.delenv("LANGSMITH_TRACING", raising=False)
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    get_settings.cache_clear()
+    assert tracing.is_langsmith_enabled() is False
+
+    with tracing.trace_span("test.noop", inputs={"a": 1}) as span:
+        span.set_outputs({"b": 2})
+        span.add_metadata({"k": "v"})
+    assert span.outputs == {"b": 2}
+    assert span.metadata == {"k": "v"}
+
+    # Active path with mocked LangSmith SDK trace context manager
+    recorded: dict = {}
+
+    class FakeRun:
+        def __init__(self):
+            self.extra = {"metadata": {}}
+            self.ended_with = None
+
+        def end(self, outputs=None, error=None):
+            self.ended_with = {"outputs": outputs, "error": error}
+
+    fake_run = FakeRun()
+
+    @contextmanager
+    def fake_ls_trace(**kwargs):
+        recorded["kwargs"] = kwargs
+        yield fake_run
+
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2_test_placeholder")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "test-alumnx-proj")
+    monkeypatch.setattr(tracing, "_LANGSMITH_INSTALLED", True)
+    monkeypatch.setattr(tracing, "_ls_trace", fake_ls_trace)
+    get_settings.cache_clear()
+
+    assert tracing.is_langsmith_enabled() is True
+    with tracing.trace_span("gemini.intent_routing", run_type="llm", inputs={"prompt": "hi"}) as span:
+        span.add_metadata({"ls_model_name": "gemini-3.1-flash-lite"})
+        span.set_outputs({"text": "ok", "usage_metadata": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}})
+
+    assert recorded["kwargs"]["name"] == "gemini.intent_routing"
+    assert recorded["kwargs"]["run_type"] == "llm"
+    assert recorded["kwargs"]["project_name"] == "test-alumnx-proj"
+    assert fake_run.extra["metadata"]["ls_model_name"] == "gemini-3.1-flash-lite"
+    assert fake_run.ended_with["outputs"]["usage_metadata"]["total_tokens"] == 7
+    assert fake_run.ended_with["error"] is None
+
+    # Clean up cached settings
+    get_settings.cache_clear()

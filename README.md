@@ -60,7 +60,7 @@ Agent Orchestrator (Plain Python Router)         Metered Gemini Client
 
 ## Security & Rules Compliance
 
-- **No Secrets in Code:** `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, and `JWT_SECRET` live strictly in server-side environment variables.
+- **No Secrets in Code:** `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `JWT_SECRET`, and optional `LANGSMITH_API_KEY` live strictly in server-side environment variables.
 - **Read-Only MCP Allowlist:** `backend/app/services/mcp_client.py` explicitly allows only `search_jobs_by_resume` and `search_jobs_by_keyword`. Calling `post_job` raises `MCPToolNotAllowedError` before any network request.
 - **Safe Resume Handling:** Files are validated (`.pdf`/`.docx`, MIME type, max 5 MB), parsed strictly in memory, never saved to disk or object storage, and contact details (emails, phone numbers, social/portfolio URLs) are redacted **before** calling `search_jobs_by_resume`.
 - **Per-User Isolation & Admin Gate:** Users can only view/delete their own conversations. Deleting a conversation cascades to its messages, logs, feedback, and resume summary. `/admin` and `/api/admin/*` require an admin JWT.
@@ -79,6 +79,7 @@ Fill in your real server-side values in `.env`:
 - `ALUMNX_MCP_URL` (your personal link from `https://alumnx.com/jobs` → *Connect through MCP*)
 - `ADMIN_EMAIL` & `ADMIN_PASSWORD` (for logging into `/admin`)
 - `JWT_SECRET` (any long random string)
+- Optional **LangSmith tracing**: set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` to capture nested traces of routing, embeddings, KB retrieval, MCP tool calls, and sentiment evaluation (only redacted resume text is traced; the `llm_calls` DB table remains the billing/reconciliation source of truth).
 
 ### 2. Run Backend (FastAPI)
 ```bash

@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.tracing import trace_span
 from app.db.models import KBChunk
 from app.services.llm_client import MeteredGeminiClient
 
@@ -184,50 +185,77 @@ def hybrid_search(
     """Hybrid retrieval combining vector cosine similarity and keyword overlap via weighted scoring."""
     settings = get_settings()
     k = top_k or settings.kb_top_k
-    rows = db.query(KBChunk).all()
-    if not rows:
-        return []
+    with trace_span(
+        "kb.hybrid_search",
+        run_type="retriever",
+        inputs={"query": query, "top_k": k},
+        metadata={"conversation_id": conversation_id, "message_id": message_id},
+        tags=["rag", "kb_search"],
+    ) as span:
+        rows = db.query(KBChunk).all()
+        if not rows:
+            span.set_outputs({"documents": [], "chunk_count": 0})
+            return []
 
-    expanded_query = _expand_query(query)
-    query_vec = llm_client.embed(
-        expanded_query,
-        stage_name="kb_embedding",
-        db=db,
-        conversation_id=conversation_id,
-        message_id=message_id,
-    )
-    query_terms = set(_tokenize(expanded_query))
-
-    scored: List[RetrievedChunk] = []
-    for row in rows:
-        doc_vec = row.embedding_json if isinstance(row.embedding_json, list) else []
-        cos = cosine_similarity(query_vec, doc_vec)
-
-        combined_text = f"{row.section_title} {row.chunk_text}"
-        doc_terms = set(_tokenize(combined_text))
-        if query_terms:
-            overlap = len(query_terms & doc_terms) / len(query_terms)
-            # Mild exact-phrase boost for program/founder names
-            phrase_boost = 0.15 if query.strip().lower() in combined_text.lower() else 0.0
-            kw = min(1.0, overlap + phrase_boost)
-        else:
-            kw = 0.0
-
-        # Blend dense semantic match with lexical precision
-        score = round(0.55 * cos + 0.45 * kw, 4)
-        scored.append(
-            RetrievedChunk(
-                chunk_id=row.id,
-                section_title=row.section_title,
-                chunk_text=row.chunk_text,
-                score=score,
-                cosine_score=round(cos, 4),
-                keyword_score=round(kw, 4),
-            )
+        expanded_query = _expand_query(query)
+        query_vec = llm_client.embed(
+            expanded_query,
+            stage_name="kb_embedding",
+            db=db,
+            conversation_id=conversation_id,
+            message_id=message_id,
         )
+        query_terms = set(_tokenize(expanded_query))
 
-    scored.sort(key=lambda c: c.score, reverse=True)
-    return scored[:k]
+        scored: List[RetrievedChunk] = []
+        for row in rows:
+            doc_vec = row.embedding_json if isinstance(row.embedding_json, list) else []
+            cos = cosine_similarity(query_vec, doc_vec)
+
+            combined_text = f"{row.section_title} {row.chunk_text}"
+            doc_terms = set(_tokenize(combined_text))
+            if query_terms:
+                overlap = len(query_terms & doc_terms) / len(query_terms)
+                # Mild exact-phrase boost for program/founder names
+                phrase_boost = 0.15 if query.strip().lower() in combined_text.lower() else 0.0
+                kw = min(1.0, overlap + phrase_boost)
+            else:
+                kw = 0.0
+
+            # Blend dense semantic match with lexical precision
+            score = round(0.55 * cos + 0.45 * kw, 4)
+            scored.append(
+                RetrievedChunk(
+                    chunk_id=row.id,
+                    section_title=row.section_title,
+                    chunk_text=row.chunk_text,
+                    score=score,
+                    cosine_score=round(cos, 4),
+                    keyword_score=round(kw, 4),
+                )
+            )
+
+        scored.sort(key=lambda c: c.score, reverse=True)
+        top_chunks = scored[:k]
+        span.set_outputs(
+            {
+                "documents": [
+                    {
+                        "page_content": c.chunk_text[:400],
+                        "metadata": {
+                            "section_title": c.section_title,
+                            "score": c.score,
+                            "cosine_score": c.cosine_score,
+                            "keyword_score": c.keyword_score,
+                        },
+                    }
+                    for c in top_chunks
+                ],
+                "chunk_count": len(top_chunks),
+                "top_score": top_chunks[0].score if top_chunks else 0.0,
+            }
+        )
+        return top_chunks
 
 
 def has_sufficient_evidence(chunks: List[RetrievedChunk], min_score: Optional[float] = None) -> bool:

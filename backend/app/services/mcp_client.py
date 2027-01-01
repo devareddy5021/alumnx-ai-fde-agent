@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.core.config import get_settings
+from app.core.tracing import trace_span
 
 ALLOWED_MCP_TOOLS = frozenset({"search_jobs_by_resume", "search_jobs_by_keyword"})
 
@@ -191,54 +192,68 @@ class AlumnxJobsMCPClient:
                 "ALUMNX_MCP_URL is not configured. Add your personal MCP link to the backend .env file."
             )
 
-        rpc_body = {
-            "jsonrpc": "2.0",
-            "id": int(time.time() * 1000),
-            "method": "tools/call",
-            "params": {
-                "name": tool_name,
-                "arguments": arguments,
-            },
+        safe_args = {
+            k: (v[:500] if k == "resumeText" and isinstance(v, str) else v)
+            for k, v in arguments.items()
         }
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
+        with trace_span(
+            f"mcp.{tool_name}",
+            run_type="tool",
+            inputs={"tool_name": tool_name, "arguments": safe_args},
+            metadata={"read_only_allowlist": True},
+            tags=["mcp", tool_name],
+        ) as span:
+            rpc_body = {
+                "jsonrpc": "2.0",
+                "id": int(time.time() * 1000),
+                "method": "tools/call",
+                "params": {
+                    "name": tool_name,
+                    "arguments": arguments,
+                },
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            }
 
-        last_err: Optional[Exception] = None
-        for attempt in range(2):
-            try:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
-                    resp = client.post(self.mcp_url, json=rpc_body, headers=headers)
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                    time.sleep(0.6)
-                    continue
-                if resp.status_code >= 400:
-                    raise MCPConnectionError(
-                        f"Alumnx Jobs MCP returned HTTP {resp.status_code}."
-                    )
+            last_err: Optional[Exception] = None
+            for attempt in range(2):
+                try:
+                    with httpx.Client(timeout=self.timeout_seconds) as client:
+                        resp = client.post(self.mcp_url, json=rpc_body, headers=headers)
+                    if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                        time.sleep(0.6)
+                        continue
+                    if resp.status_code >= 400:
+                        raise MCPConnectionError(
+                            f"Alumnx Jobs MCP returned HTTP {resp.status_code}."
+                        )
 
-                raw_text = resp.text.strip()
-                # Support SSE-framed JSON-RPC responses (data: {...})
-                if "data:" in raw_text and not raw_text.startswith("{"):
-                    json_lines = [
-                        ln[5:].strip() for ln in raw_text.splitlines() if ln.startswith("data:")
-                    ]
-                    data = json.loads(json_lines[-1]) if json_lines else {}
-                else:
-                    data = resp.json()
+                    raw_text = resp.text.strip()
+                    # Support SSE-framed JSON-RPC responses (data: {...})
+                    if "data:" in raw_text and not raw_text.startswith("{"):
+                        json_lines = [
+                            ln[5:].strip() for ln in raw_text.splitlines() if ln.startswith("data:")
+                        ]
+                        data = json.loads(json_lines[-1]) if json_lines else {}
+                    else:
+                        data = resp.json()
 
-                if data.get("error"):
-                    raise MCPConnectionError(f"MCP error: {data['error']}")
-                return _normalize_jobs_payload(data.get("result"))
-            except (httpx.HTTPError, ValueError) as exc:
-                last_err = exc
-                if attempt == 0:
-                    time.sleep(0.5)
-                    continue
-                raise MCPConnectionError(f"Failed to reach Alumnx Jobs MCP: {last_err}") from exc
+                    if data.get("error"):
+                        raise MCPConnectionError(f"MCP error: {data['error']}")
+                    jobs = _normalize_jobs_payload(data.get("result"))
+                    span.set_outputs({"job_count": len(jobs)})
+                    return jobs
+                except (httpx.HTTPError, ValueError) as exc:
+                    last_err = exc
+                    if attempt == 0:
+                        time.sleep(0.5)
+                        continue
+                    raise MCPConnectionError(f"Failed to reach Alumnx Jobs MCP: {last_err}") from exc
 
-        return []
+            span.set_outputs({"job_count": 0})
+            return []
 
     def search_jobs_by_keyword(self, keyword: str, top_n: int = 10) -> List[Dict[str, Any]]:
         clean_kw = " ".join(keyword.strip().split()[:6])
