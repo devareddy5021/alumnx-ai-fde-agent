@@ -167,13 +167,11 @@ Defined in [`backend/app/db/models.py`](./backend/app/db/models.py) via SQLAlche
 .
 ├── .env.example                           # Environment variables template (never commit .env!)
 ├── docker-compose.yml                     # Local Postgres (pgvector) + backend + frontend stack
-├── render.yaml                            # Render blueprint for FastAPI backend
 ├── vercel.json                            # Vercel Services routing (/api/* -> backend, /* -> frontend)
 ├── sample.pdf                             # Plain-English guide + 4 vector architecture diagrams
 ├── user_journey_explained.pdf             # 8 user journeys with step-by-step flow diagrams
 ├── kb/
-│   ├── official_alumnx_kb.txt             # Official Alumnx Knowledge Base text export
-│   └── sample_kb.md                       # Synthetic placeholder ONLY for local tests
+│   └── official_alumnx_kb.txt             # Official Alumnx Knowledge Base text export
 ├── backend/
 │   ├── Dockerfile
 │   ├── requirements.txt
@@ -297,16 +295,11 @@ docker compose up --build
 
 ---
 
-## Cloud Deployment
+## Cloud Deployment (Vercel Services)
 
-### Option A — Single-Domain Deploy on Vercel Services (`vercel.json`)
-- Connect the repository to Vercel; [`vercel.json`](./vercel.json) builds both `frontend/` (Next.js) and `backend/` (FastAPI) and routes `/api/*` directly to the backend.
-- Add backend/frontend environment variables in the Vercel dashboard (leave `NEXT_PUBLIC_API_URL` blank for same-origin calls) and point `DATABASE_URL` to a managed PostgreSQL database (Supabase or Neon).
-
-### Option B — Split Deploy (Render Backend + Vercel Frontend)
-- **Database:** Provision PostgreSQL on **Supabase** or **Neon** and copy the connection string into `DATABASE_URL`.
-- **Backend (Render):** Deploy using [`render.yaml`](./render.yaml) (start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check: `/api/health`). Set `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `CORS_ORIGINS` (your Vercel URL).
-- **Frontend (Vercel):** Import `frontend/`, set `NEXT_PUBLIC_API_URL` to your deployed backend URL (and `NEXT_PUBLIC_USD_TO_INR_RATE` if customized), and deploy.
+- Connect the repository to Vercel; [`vercel.json`](./vercel.json) builds both `frontend/` (Next.js) and `backend/` (FastAPI) under a single domain and routes `/api/*` directly to the backend.
+- Provision a managed PostgreSQL database on **Supabase** or **Neon** and set `DATABASE_URL` in your Vercel project settings.
+- Add the remaining server-side secrets (`GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optional `GEMINI_BASE_URL` / `LANGSMITH_*`) in the Vercel dashboard. Leave `NEXT_PUBLIC_API_URL` blank for same-origin calls.
 
 ---
 
