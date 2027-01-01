@@ -1,33 +1,163 @@
-# Alumnx AI Labs — Conversational Agent
+# Alumnx AI Labs — Conversational Career & Knowledge Assistant
 
-A WhatsApp-style AI conversational agent built for the **Alumnx AI Labs AI FDE Talent Hunt** that combines:
+An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **Alumnx AI Labs**. It delivers verified Knowledge Base answers, privacy-first resume-to-job matching through the Alumnx Jobs MCP portal, full per-stage AI cost transparency (USD & INR), and an admin-only analytics dashboard.
 
-1. **Scope 1 — Knowledge-Based Chat + Token & Cost Tracking:** Grounded Q&A strictly from the official Alumnx AI Labs Knowledge Base (with hybrid cosine + keyword retrieval, relevance gate, safe abstention, and section citations), persistent multi-turn history & rolling memory across sessions, and stage-wise input/output token + USD cost logging (**including embedding calls**).
-2. **Scope 2 — Resume Analysis & Job Recommendations (MCP):** In-chat PDF / Word (`.docx`) resume upload parsed **strictly in memory**, contact-detail PII redaction *before* querying the Alumnx Jobs MCP server through a **read-only allowlist** (`search_jobs_by_resume`, `search_jobs_by_keyword` only — `post_job` is hard-blocked in code), and custom **45/30/15/10** weighted re-ranking with matched skills, gap skills, and exact portal links.
-3. **Scope 3 — Analytics Dashboard, Feedback & Sentiment:** Admin-protected `/admin` dashboard showing question categories, sentiment distribution, clearly differentiated **Human Provided** (*Happy / Neutral / Not happy* buttons) vs. **AI Evaluated** sentiment (async fallback only when no human rating exists), daily token & cost trends, stage-wise usage, conversation-level analytics, and an automatic **ledger reconciliation check** confirming dashboard totals match raw `llm_calls` rows.
+> **Executive Summary:** Learners get instant, grounded answers about Alumnx programs and personalized, ranked job matches from a single mobile-friendly chat interface—while administrators get full visibility into question trends, customer satisfaction (**Human Provided** vs. **AI Evaluated**), and audited AI spend reconciled down to every individual API call.
 
 ---
 
-## Architecture Overview
+## Documentation Guides Included
 
+| Document | Audience | Contents |
+|---|---|---|
+| [`sample.pdf`](./sample.pdf) | Clients, Stakeholders & Developers | Plain-English project guide, 4 vector architecture diagrams (System, Pipelines, DB ER, Deployment), `.env` credential guide, and complete file-by-file map. |
+| [`user_journey_explained.pdf`](./user_journey_explained.pdf) | Product Owners & New Engineers | Step-by-step behind-the-scenes walkthrough with flow diagrams for all 8 user journeys (Sign Up, Sign In, KB Q&A, Job Search, Resume Upload, Feedback, Admin/KB Sync, Delete/Cascade). |
+| [`Alumnx_AI_FDE_Agent_Architecture_Updated.pdf`](./Alumnx_AI_FDE_Agent_Architecture_Updated.pdf) | Solution Architects | Reference architecture overview. |
+
+---
+
+## Key Capabilities & Business Value
+
+### 1. Grounded Knowledge Base Chat (Zero-Guessing RAG)
+- Answers questions **strictly** from official Alumnx AI Labs Knowledge Base documents—never fabricates dates, fees, cohort details, or URLs.
+- **Hybrid Retrieval:** Combines semantic vector similarity (`55%`) with keyword overlap (`45%`), query synonym expansion (e.g., *fees / price / cost / GST*), and an exact-phrase boost (`+0.15`).
+- **Relevance Gate & Safe Abstention:** If the best matching section falls below `KB_MIN_RELEVANCE_SCORE` (default `0.28`), the assistant explicitly informs the user it does not have that information in the verified Knowledge Base instead of guessing—saving LLM cost and protecting brand trust.
+- **Verifiable Citations:** Every grounded reply includes expandable KB source cards showing the section title, relevance score, and snippet.
+- **Persistent Multi-Turn Memory:** Maintains conversation history per user plus a rolling summary refreshed automatically every 4 messages (starting at message 6) for coherent follow-up questions across sessions.
+
+### 2. Privacy-First Resume Analysis & Job Matching (MCP)
+- **In-Chat Resume Upload:** Learners attach `.pdf` or `.docx` resumes (up to `5 MB`) directly via the paperclip button.
+- **Strict In-Memory Processing:** Uploaded files are validated (extension, MIME type, size) and parsed **exclusively in RAM**—raw PDF/Word files are **never saved to disk or cloud storage**.
+- **Automatic PII Redaction:** Emails, phone numbers (preserving employment year ranges such as `2020-2024`), LinkedIn/GitHub/social/portfolio URLs, and personal lines (address, DOB, gender) are stripped and replaced with `[REDACTED_*]` tokens **before** text reaches the LLM or MCP server.
+- **Hard-Enforced Read-Only MCP Allowlist:** The backend permits only `search_jobs_by_resume` and `search_jobs_by_keyword`. Mutating or unknown tools such as `post_job` or `delete_job` raise `MCPToolNotAllowedError` in code *before* any network call is attempted.
+- **Weighted 45 / 30 / 15 / 10 Job Ranking:** Deduplicates jobs by URL, preserves exact Alumnx portal links verbatim, highlights matched skills and skill gaps, and scores every recommendation:
+  - **45%** Skill overlap
+  - **30%** Role & project relevance
+  - **15%** Experience level fit
+  - **10%** Location / remote preference
+- **User Data Control (`/profile`):** Learners can inspect the extracted non-PII career summary (skills, experience, target roles) and delete individual profiles or all saved profiles with one click.
+
+### 3. Admin Analytics, Sentiment Integrity & Cost Transparency (`/admin`)
+- **Role-Protected Dashboard:** Accessible exclusively to authenticated administrator accounts.
+- **Audited Token & Cost Metering:** Every single Gemini call—including `intent_routing`, **`kb_embedding`**, `kb_synthesis`, `resume_extraction`, `memory_summary`, and `sentiment_eval`—is logged with input/output tokens, latency, model ID, and estimated USD cost (displayed in INR `₹` using a configurable exchange rate).
+- **Automatic Ledger Reconciliation:** A live **Ledger Check** confirms that dashboard KPI totals match the exact sum of raw rows in the `llm_calls` database table.
+- **Honest Dual-Source Sentiment Separation:**
+  - **Human Provided:** Explicit user clicks (*Happy / Neutral / Not happy*, click again to undo/clear). Always takes priority per message.
+  - **AI Evaluated:** Asynchronous background evaluation triggered *only* when no human rating exists.
+  - **Unreplied / Pending:** Tracked transparently until rated or evaluated.
+  - Enforced at the database level via `CHECK` constraints so sources can never be mixed.
+- **Self-Service KB Sync:** Admins can paste a shared Google Doc URL directly inside `/admin` to re-chunk, re-embed, and refresh the Knowledge Base without redeploying code.
+- **Optional LangSmith Tracing:** Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` for nested trace observability (only redacted resume text is ever traced; `llm_calls` remains the authoritative billing ledger).
+
+### 4. Responsive WhatsApp-Style User Experience
+- Clean desktop split-pane layout and mobile-first slide-over chat drawer (`100dvh`, safe-area viewport).
+- Optimistic message bubbles, live token/INR cost indicator in the header, collapsible per-message stage-wise cost breakdowns, and one-click conversation deletion (cascades across messages, logs, feedback, and linked resume summary).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Client["Presentation Layer (Next.js 15 · React 19 · Tailwind · Recharts)"]
+        UI_Chat["/  WhatsApp Chat UI"]
+        UI_Profile["/profile  Saved Resume Profiles"]
+        UI_Admin["/admin  Analytics & KB Sync"]
+    end
+
+    subgraph API["API & Security Layer (FastAPI)"]
+        GW["main.py — CORS · Pydantic · Rate Limiter (30/min) · bcrypt/JWT · Admin Gate"]
+    end
+
+    subgraph Core["Agent Orchestration (Plain Python)"]
+        Orch["AgentOrchestrator — Intent Router · Memory Summary · Async Sentiment"]
+        KB["kb_service.py — Hybrid RAG (55/45) & Relevance Gate"]
+        Res["resume_parser.py — RAM-Only Parser + PII Redaction"]
+        MCP["mcp_client.py — Read-Only Allowlist"]
+        Rank["job_ranker.py — 45/30/15/10 Scorer"]
+        LLM["llm_client.py — Metered Gemini REST Client"]
+    end
+
+    subgraph Ext["External Services (Server-Side Only)"]
+        Gemini["Google Gemini API (Chat & Embeddings)"]
+        AlumnxMCP["Alumnx Jobs MCP Server"]
+        GDocs["Google Docs Export (KB Sync)"]
+        LS["LangSmith (Optional Tracing)"]
+    end
+
+    DB[("Database: PostgreSQL / SQLite\n7 Normalized Tables")]
+
+    Client -->|"HTTPS REST + JWT"| GW
+    GW --> Orch
+    Orch --> KB
+    Orch --> Res
+    Res --> MCP
+    MCP --> Rank
+    Orch --> LLM
+    KB --> LLM
+    LLM --> Gemini
+    MCP -->|"search_jobs_* only (post_job BLOCKED)"| AlumnxMCP
+    KB --> GDocs
+    Orch -.->|"Redacted spans only"| LS
+    LLM --> DB
+    Orch --> DB
+    KB --> DB
 ```
-Next.js + Tailwind + Recharts (/) WhatsApp Chat & (/admin) Analytics Dashboard
-                               │  HTTPS REST + JWT
-                               ▼
-              FastAPI Backend (Validation, Rate Limit, Auth)
-                               │
-     ┌─────────────────────────┴─────────────────────────┐
-     ▼                                                   ▼
-Agent Orchestrator (Plain Python Router)         Metered Gemini Client
- ├─ Path A: Hybrid KB RAG + Citations            (Configurable Model IDs)
- ├─ Path B: In-Memory Resume Parser + PII         Logs tokens & USD cost for
- │          Redaction → MCP Allowlist → Ranker    EVERY stage incl. embeddings
- └─ Path C: Follow-Up Memory + Async Sentiment
-                               │
-                               ▼
-   PostgreSQL + pgvector (Prod) / SQLite (Local) · 7 Normalized Tables
-   (users, conversations, messages, llm_calls, feedback, resume_profiles, kb_chunks)
-```
+
+---
+
+## Security, Privacy & Compliance Guarantees
+
+| Safeguard | Implementation |
+|---|---|
+| **No Client-Side Secrets** | `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `JWT_SECRET`, and optional `LANGSMITH_API_KEY` remain strictly server-side. |
+| **Password & Session Security** | Passwords hashed with `bcrypt`; stateless HS256 JWT tokens with configurable expiry (`JWT_EXPIRE_HOURS`). Public signup always assigns `is_admin=False`. |
+| **Per-User Data Isolation** | Every conversation, message, feedback action, and resume profile verifies ownership against the authenticated user ID. `/admin` and `/api/admin/*` require `is_admin=True`. |
+| **One-Click Cascade Delete** | Deleting a conversation removes its rows across `messages`, `llm_calls`, `feedback`, and `resume_profiles` (`ON DELETE CASCADE`, enforced on both PostgreSQL and SQLite). |
+| **Read-Only MCP Allowlist** | Only `search_jobs_by_resume` and `search_jobs_by_keyword` may execute; all other tool names raise `MCPToolNotAllowedError` prior to any HTTP request. |
+| **Ephemeral Resume Handling** | `.pdf`/`.docx` uploads are parsed strictly in memory, size-capped (`MAX_UPLOAD_MB`), MIME-checked, and never persisted. Contact PII is redacted prior to external calls. |
+| **Prompt Injection Defense** | Untrusted user messages, retrieved KB chunks, and resume text are isolated inside XML delimiters (`<knowledge_base_context>`, `<resume_data>`) with strict grounding instructions. |
+| **Rate Limiting** | In-memory sliding-window per-IP limiter (`RATE_LIMIT_PER_MINUTE`) protects chat and resume upload endpoints. |
+
+---
+
+## Database Schema (7 Normalized Tables)
+
+Defined in [`backend/app/db/models.py`](./backend/app/db/models.py) via SQLAlchemy (works seamlessly with SQLite locally and PostgreSQL in production):
+
+| Table | Purpose | Key Integrity Rules |
+|---|---|---|
+| `users` | Registered learner and admin accounts | Unique lowercased `email`; `bcrypt` `password_hash`; `is_admin` flag. |
+| `conversations` | Chat threads & rolling memory summary | Owned by `user_id`; cascade-deletes all child records. |
+| `messages` | User & assistant turns, categories, citations/jobs JSON | `CHECK` constraint restricts `role` to `user` or `assistant`. |
+| `llm_calls` | Stage-wise token, latency & USD cost ledger | Records **all** LLM stages including `kb_embedding`. |
+| `feedback` | Explicit ratings & background AI evaluations | `CHECK` constraints enforce `sentiment` (`happy`/`neutral`/`not_happy`) and `source` (`human_provided`/`ai_evaluated`). |
+| `resume_profiles` | Extracted non-PII skills, experience & target roles | Never stores raw PDF/DOCX bytes or redacted contact info. |
+| `kb_chunks` | Chunked Knowledge Base text + embedding vector JSON | Shared across users; replaced cleanly per `doc_source` on sync. |
+
+---
+
+## API Endpoints Reference
+
+| Method & Path | Auth | Description |
+|---|---|---|
+| `GET /api/health` | Public | Returns service status, configured model ID, MCP/Gemini/LangSmith flags, and KB chunk count. |
+| `POST /api/auth/register` | Public | Creates a new learner account (`is_admin=False`) and returns a JWT. |
+| `POST /api/auth/login` | Public | Authenticates email/password via `bcrypt` and returns a JWT. |
+| `GET /api/auth/me` | User | Returns the authenticated user's profile. |
+| `GET /api/profile` | User | Returns account info, chat count, and saved non-PII resume profiles. |
+| `DELETE /api/profile/resumes/{id}` | User | Deletes a single saved resume profile. |
+| `DELETE /api/profile/resumes` | User | Deletes all saved resume profiles for the signed-in user. |
+| `GET /api/conversations` | User | Lists the signed-in user's chats with token and USD cost totals. |
+| `POST /api/conversations` | User | Creates a new conversation. |
+| `GET /api/conversations/{id}` | User | Returns messages, citations, job cards, human feedback, and per-stage usage. |
+| `DELETE /api/conversations/{id}` | User | Deletes the conversation and cascades to messages, logs, feedback, and resume summary. |
+| `POST /api/conversations/{id}/messages` | User | Routes a text message (KB RAG, keyword job search, or follow-up) and triggers async sentiment eval. |
+| `POST /api/conversations/{id}/resume` | User | Parses a `.pdf`/`.docx` resume in memory, redacts PII, searches MCP, and returns top 5 ranked jobs. |
+| `POST /api/messages/{id}/feedback` | User | Records or updates explicit `human_provided` sentiment (`happy`, `neutral`, `not_happy`). |
+| `DELETE /api/messages/{id}/feedback` | User | Clears/undoes an explicit `human_provided` rating. |
+| `GET /api/admin/analytics` | Admin | Returns KPIs, question types, dual-source sentiment, stage costs, trends, and ledger reconciliation. |
+| `POST /api/admin/kb/ingest` | Admin | Ingests raw text or a publicly shared Google Doc URL into `kb_chunks`. |
 
 ---
 
@@ -35,111 +165,177 @@ Agent Orchestrator (Plain Python Router)         Metered Gemini Client
 
 ```text
 .
-├── .env.example                 # Template env vars (never commit real secrets!)
-├── docker-compose.yml           # Local Postgres+pgvector + backend + frontend
-├── render.yaml                  # Render blueprint for FastAPI backend
-├── kb/sample_kb.md              # Synthetic placeholder ONLY for local tests
+├── .env.example                           # Environment variables template (never commit .env!)
+├── docker-compose.yml                     # Local Postgres (pgvector) + backend + frontend stack
+├── render.yaml                            # Render blueprint for FastAPI backend
+├── vercel.json                            # Vercel Services routing (/api/* -> backend, /* -> frontend)
+├── sample.pdf                             # Plain-English guide + 4 vector architecture diagrams
+├── user_journey_explained.pdf             # 8 user journeys with step-by-step flow diagrams
+├── kb/
+│   ├── official_alumnx_kb.txt             # Official Alumnx Knowledge Base text export
+│   └── sample_kb.md                       # Synthetic placeholder ONLY for local tests
 ├── backend/
+│   ├── Dockerfile
+│   ├── requirements.txt
 │   ├── app/
-│   │   ├── main.py              # FastAPI endpoints (auth, chat, resume, feedback, admin)
-│   │   ├── core/                # Config, configurable pricing, bcrypt/JWT, rate limiter
-│   │   ├── db/                  # SQLAlchemy engine & 7-table schema w/ CHECK constraints
-│   │   ├── services/            # Gemini client, KB RAG, resume parser, MCP client, ranker, analytics
-│   │   ├── agent/               # Prompt-injection-safe prompts & plain Python orchestrator
-│   │   └── scripts/ingest_kb.py # CLI to ingest the official Alumnx Google Doc
-│   └── tests/test_core.py       # Automated pytest suite
+│   │   ├── main.py                        # FastAPI entry point & all REST endpoints
+│   │   ├── core/
+│   │   │   ├── config.py                  # Env-based settings & default pricing table
+│   │   │   ├── pricing.py                 # USD cost estimation per 1M tokens
+│   │   │   ├── security.py                # bcrypt, JWT, and sliding-window rate limiter
+│   │   │   └── tracing.py                 # Optional LangSmith nested tracing helper
+│   │   ├── db/
+│   │   │   ├── database.py                # SQLAlchemy engine (SQLite local / Postgres prod)
+│   │   │   └── models.py                  # 7-table schema with CHECK & CASCADE rules
+│   │   ├── agent/
+│   │   │   ├── orchestrator.py            # Plain Python router, memory, resume & sentiment flows
+│   │   │   └── prompts.py                 # Prompt-injection-safe XML-delimited system prompts
+│   │   ├── services/
+│   │   │   ├── llm_client.py              # Metered Gemini REST client (chat + embeddings)
+│   │   │   ├── kb_service.py              # Chunking, Google Docs fetch & hybrid RAG search
+│   │   │   ├── resume_parser.py           # In-memory PDF/DOCX parser + PII redactor
+│   │   │   ├── mcp_client.py              # Read-only Alumnx Jobs MCP client (allowlisted)
+│   │   │   ├── job_ranker.py              # URL dedupe + 45/30/15/10 weighted scorer
+│   │   │   └── analytics_service.py       # Dual-source sentiment & ledger reconciliation
+│   │   └── scripts/ingest_kb.py           # CLI tool to ingest local file or Google Doc URL
+│   └── tests/test_core.py                 # Automated pytest suite
 └── frontend/
+    ├── Dockerfile
+    ├── next.config.ts
+    ├── tailwind.config.ts
     └── src/
-        ├── app/page.tsx         # WhatsApp-style chat workspace
-        ├── app/admin/page.tsx   # Admin-only Analytics Dashboard & KB Sync
-        ├── components/          # Sidebar, MessageBubble, JobCards, AuthModal, AdminCharts
-        └── lib/                 # Typed API client & interfaces
+        ├── app/
+        │   ├── page.tsx                   # WhatsApp-style chat workspace (/)
+        │   ├── profile/page.tsx           # Saved non-PII resume profiles (/profile)
+        │   └── admin/page.tsx             # Admin Analytics & KB Sync (/admin)
+        ├── components/                    # AuthModal, ChatSidebar, MessageBubble, JobCards, AdminCharts
+        └── lib/                           # Typed API client, INR currency formatter, TS interfaces
 ```
 
 ---
 
-## Security & Rules Compliance
+## Configuration & Environment Variables
 
-- **No Secrets in Code:** `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `JWT_SECRET`, and optional `LANGSMITH_API_KEY` live strictly in server-side environment variables.
-- **Read-Only MCP Allowlist:** `backend/app/services/mcp_client.py` explicitly allows only `search_jobs_by_resume` and `search_jobs_by_keyword`. Calling `post_job` raises `MCPToolNotAllowedError` before any network request.
-- **Safe Resume Handling:** Files are validated (`.pdf`/`.docx`, MIME type, max 5 MB), parsed strictly in memory, never saved to disk or object storage, and contact details (emails, phone numbers, social/portfolio URLs) are redacted **before** calling `search_jobs_by_resume`.
-- **Per-User Isolation & Admin Gate:** Users can only view/delete their own conversations. Deleting a conversation cascades to its messages, logs, feedback, and resume summary. `/admin` and `/api/admin/*` require an admin JWT.
-- **Prompt Injection Defense:** KB chunks and untrusted resume text are wrapped in XML delimiters with strict grounding rules.
+Copy `.env.example` to `.env` for local runs. In production, configure these securely in your hosting provider dashboard (never commit `.env`).
+
+| Variable | Default / Required | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | Required (live mode) | Google Gemini API key (also supports `GEMINI_FDE_TALENT_HUNT_KEY`). |
+| `GEMINI_BASE_URL` | Google default | Custom proxy URL (required when using Alumnx FDE Talent Hunt credit keys). |
+| `GEMINI_MODEL_ID` | `gemini-3.1-flash-lite` | Configurable chat, routing, extraction, and sentiment model. |
+| `GEMINI_EMBED_MODEL_ID` | `gemini-embedding-2` | Configurable embedding model (`768` dimensions via `GEMINI_EMBED_DIMENSIONS`). |
+| `GEMINI_THINKING_LEVEL` | `minimal` | Thinking level sent for `gemini-3*` models. |
+| `MODEL_PRICING_JSON` | Built-in defaults | Optional JSON override for USD per 1M input/output tokens. |
+| `ALUMNX_MCP_URL` | Required (for jobs) | Personal Alumnx Jobs MCP server link (`https://alumnx.com/jobs` → *Connect through MCP*). |
+| `MCP_TIMEOUT_SECONDS` | `8` | Request timeout for MCP tool calls. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Required for `/admin` | Initial admin credentials seeded at startup (see rotation note below). |
+| `JWT_SECRET` | **Change in prod** | Long random signing secret for HS256 JWT tokens. |
+| `JWT_EXPIRE_HOURS` | `24` | Login token lifetime in hours. |
+| `DATABASE_URL` | `sqlite:///./alumnx_agent.db` | SQLite locally; PostgreSQL (`postgresql://...`) in production. |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins. |
+| `USD_TO_INR_RATE` / `NEXT_PUBLIC_USD_TO_INR_RATE` | `93.66` | USD → INR display conversion rate (backend & frontend). |
+| `KB_MIN_RELEVANCE_SCORE` / `KB_TOP_K` | `0.28` / `5` | Retrieval relevance gate threshold and chunk count passed to Gemini. |
+| `ALUMNX_KB_DOC_URL` | Optional | Default Google Docs URL for KB sync. |
+| `MAX_UPLOAD_MB` / `RATE_LIMIT_PER_MINUTE` | `5` / `30` | Max resume upload size and per-IP request limit. |
+| `DEMO_MODE` | `false` | Enables offline mock responses when `GEMINI_API_KEY` is unset (testing only). |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Backend base URL for the frontend (leave blank for same-origin Vercel Services). |
+| `LANGSMITH_TRACING` / `LANGSMITH_API_KEY` / `LANGSMITH_PROJECT` | `false` / optional | Enables optional nested trace logging with redacted payloads only. |
+
+> **Admin Password Rotation Note:** `_seed_admin_if_configured()` creates the admin account only when `ADMIN_EMAIL` does not yet exist in the database. If you change `ADMIN_PASSWORD` later, restart the backend after either updating that user's `password_hash` in the database, using a new `ADMIN_EMAIL`, or (in local dev only) deleting `backend/alumnx_agent.db` for a fresh seed. Always restart the backend after editing `.env`.
 
 ---
 
-## Quick Start (Local Development)
+## Local Setup & Quick Start
 
-### 1. Configure Environment Variables
+### Option 1: Run Locally (SQLite — Zero DB Setup)
+
+1. **Configure Environment:**
+   ```bash
+   cp .env.example .env
+   # Edit .env with GEMINI_API_KEY, ALUMNX_MCP_URL, ADMIN_EMAIL, ADMIN_PASSWORD, and JWT_SECRET
+   ```
+
+2. **Start the Backend (FastAPI):**
+   ```bash
+   cd backend
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   uvicorn app.main:app --reload --port 8000
+   ```
+
+3. **Ingest the Official Knowledge Base:**
+   ```bash
+   cd backend
+   # From local text/markdown export:
+   python -m app.scripts.ingest_kb --file ../kb/official_alumnx_kb.txt
+   # Or from a publicly shared Google Doc URL:
+   python -m app.scripts.ingest_kb --doc-url "https://docs.google.com/document/d/<DOC_ID>/edit"
+   ```
+   *(Admins can also run KB sync directly from `/admin`.)*
+
+4. **Start the Frontend (Next.js):**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+5. **Open the App:**
+   - Chat UI: `http://localhost:3000`
+   - Saved Resumes / Profile: `http://localhost:3000/profile`
+   - Admin Analytics & KB Sync: `http://localhost:3000/admin`
+   - Interactive API Docs (Swagger): `http://localhost:8000/docs`
+
+### Option 2: Run with Docker Compose (PostgreSQL + pgvector)
+
 ```bash
 cp .env.example .env
-```
-Fill in your real server-side values in `.env`:
-- `GEMINI_API_KEY` (and adjust `GEMINI_MODEL_ID` / `GEMINI_EMBED_MODEL_ID` if needed)
-- `ALUMNX_MCP_URL` (your personal link from `https://alumnx.com/jobs` → *Connect through MCP*)
-- `ADMIN_EMAIL` & `ADMIN_PASSWORD` (for logging into `/admin`)
-- `JWT_SECRET` (any long random string)
-- Optional **LangSmith tracing**: set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` to capture nested traces of routing, embeddings, KB retrieval, MCP tool calls, and sentiment evaluation (only redacted resume text is traced; the `llm_calls` DB table remains the billing/reconciliation source of truth).
-
-### 2. Run Backend (FastAPI)
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-### 3. Ingest the Official Alumnx Knowledge Base
-Ingest the Google Doc (must be readable via link) or a local `.md`/`.txt` export:
-```bash
-cd backend
-python -m app.scripts.ingest_kb --doc-url "https://docs.google.com/document/d/12lz4L7rbOod86ouZ_ir5pd_uwySbnuw6uUKwNaZcd84/edit?usp=sharing"
-# Or from a local text/markdown export:
-python -m app.scripts.ingest_kb --file ../path/to/official_alumnx_kb.txt
-```
-Admins can also sync the Google Doc URL directly from the `/admin` dashboard.
-
-### 4. Run Frontend (Next.js)
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open `http://localhost:3000` for the WhatsApp-style chat and `http://localhost:3000/admin` for the Analytics Dashboard.
-
----
-
-## Run with Docker Compose (Postgres + pgvector)
-```bash
-cp .env.example .env
-# Edit .env with your keys
+# Edit .env with your API keys and admin credentials
 docker compose up --build
 ```
 
 ---
 
-## Deployment Guide
+## Cloud Deployment
 
-- **Database:** Create a free PostgreSQL database on **Supabase** or **Neon** and enable the `pgvector` extension if desired. Set `DATABASE_URL` on the backend.
-- **Backend (Render / Railway):** Deploy `backend/` using the included `render.yaml` blueprint (start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`). Add `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `CORS_ORIGINS` (your Vercel URL).
-- **Frontend (Vercel):** Import `frontend/`, set `NEXT_PUBLIC_API_URL` to your deployed backend URL, and deploy.
+### Option A — Single-Domain Deploy on Vercel Services (`vercel.json`)
+- Connect the repository to Vercel; [`vercel.json`](./vercel.json) builds both `frontend/` (Next.js) and `backend/` (FastAPI) and routes `/api/*` directly to the backend.
+- Add backend/frontend environment variables in the Vercel dashboard (leave `NEXT_PUBLIC_API_URL` blank for same-origin calls) and point `DATABASE_URL` to a managed PostgreSQL database (Supabase or Neon).
+
+### Option B — Split Deploy (Render Backend + Vercel Frontend)
+- **Database:** Provision PostgreSQL on **Supabase** or **Neon** and copy the connection string into `DATABASE_URL`.
+- **Backend (Render):** Deploy using [`render.yaml`](./render.yaml) (start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check: `/api/health`). Set `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `CORS_ORIGINS` (your Vercel URL).
+- **Frontend (Vercel):** Import `frontend/`, set `NEXT_PUBLIC_API_URL` to your deployed backend URL (and `NEXT_PUBLIC_USD_TO_INR_RATE` if customized), and deploy.
 
 ---
 
-## Running Automated Tests
+## Automated Verification & Testing
+
+Run the pytest suite (uses an isolated in-memory SQLite database and `DEMO_MODE`):
 
 ```bash
 cd backend
 pytest -v
 ```
 
-Tests verify:
-- MCP allowlist blocks `post_job` (and any unknown tool) before network access
-- PII contact-detail redaction strips emails, phones, LinkedIn/GitHub URLs, and personal lines
-- Resume validation rejects invalid extensions and oversized files; parses real `.docx` archives in memory
-- Weighted job re-ranking (45/30/15/10), URL deduplication, skill gaps, and verbatim portal links
-- Hybrid KB chunking, retrieval relevance gating, and safe abstention when facts are missing
-- Database `CHECK` constraints enforce `human_provided` vs `ai_evaluated` separation
-- Token/cost metering logs every stage including embeddings, and analytics totals reconcile with `llm_calls`
-- Authentication hashing, JWT verification, and rate limiting
+Coverage includes:
+- Read-only MCP allowlist enforcement (`post_job` and unknown tools blocked before network access)
+- Markdown & JSON MCP payload normalization
+- PII contact-detail redaction (emails, phones, social URLs, personal lines; preserves year ranges)
+- Resume file validation & in-memory `.docx` archive parsing
+- Weighted job re-ranking (`45/30/15/10`), URL deduplication, skill gaps, and verbatim portal links
+- Heading-aware KB chunking, hybrid retrieval, relevance gating, and safe abstention
+- Token pricing math, `llm_calls` metering (including embeddings), and analytics ledger reconciliation
+- Database `CHECK` constraints separating `human_provided` vs. `ai_evaluated`
+- `bcrypt` password hashing, JWT round-trip verification, and per-IP rate limiting
+- Optional LangSmith tracing no-op and active span recording
+
+---
+
+## Operational Notes
+
+- **Embeddings Storage:** Vectors are stored as JSON in `kb_chunks.embedding_json` and scored via cosine similarity in Python so local SQLite and production PostgreSQL behave identically without extra extension requirements.
+- **Rate Limiter Scope:** `SlidingWindowRateLimiter` operates in memory per process; in multi-worker production setups, consider placing a shared store (e.g., Redis or edge WAF) in front of the API.
+- **Feedback Undo Behavior:** Undoing a `human_provided` rating deletes that row without automatically re-running the skipped background AI sentiment evaluation for that message.
+- **Troubleshooting Admin Login:** Verify `ADMIN_EMAIL` / `ADMIN_PASSWORD` in your environment, confirm `/api/health` is reachable, and remember that changes to `ADMIN_PASSWORD` require updating the existing user's hash (or re-seeding a fresh local DB).
