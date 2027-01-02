@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import re
 import secrets
 from typing import Any, Dict, List, Optional
+import uuid
 
 from fastapi import (
     BackgroundTasks,
@@ -101,6 +103,11 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class CreateUserRequest(BaseModel):
+    full_name: str = Field(min_length=1, max_length=160)
+    email: Optional[str] = Field(default=None, max_length=255)
+
+
 class CreateConversationRequest(BaseModel):
     title: str = Field(default="New conversation", max_length=200)
 
@@ -159,6 +166,7 @@ def _get_or_create_default_user(db: Session) -> User:
 
 def get_current_user(
     authorization: Optional[str] = Header(default=None),
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id"),
     db: Session = Depends(get_db),
 ) -> User:
     if authorization and authorization.lower().startswith("bearer "):
@@ -170,6 +178,14 @@ def get_current_user(
                 return user
         except AuthError:
             pass
+    if x_user_id:
+        selected = (
+            db.query(User)
+            .filter(User.id == x_user_id.strip(), User.is_admin.is_(False))
+            .first()
+        )
+        if selected:
+            return selected
     return _get_or_create_default_user(db)
 
 
@@ -250,6 +266,51 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any
 
 @app.get("/api/auth/me")
 def me(user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin}
+
+
+@app.get("/api/users")
+def list_users(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+    """List non-admin users for password-free demo profile switching."""
+    _get_or_create_default_user(db)
+    users = (
+        db.query(User)
+        .filter(User.is_admin.is_(False))
+        .order_by(User.created_at.desc())
+        .all()
+    )
+    return [
+        {"id": u.id, "email": u.email, "full_name": u.full_name, "is_admin": u.is_admin}
+        for u in users
+    ]
+
+
+@app.post("/api/users", status_code=201)
+def create_user(payload: CreateUserRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Create a new learner user without a password or signup flow."""
+    full_name = payload.full_name.strip()
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Please enter a name.")
+    raw_email = (payload.email or "").strip().lower()
+    if raw_email:
+        if "@" not in raw_email:
+            raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+        if db.query(User).filter(User.email == raw_email).first():
+            raise HTTPException(status_code=409, detail="A user with this email already exists.")
+        email = raw_email
+    else:
+        slug = re.sub(r"[^a-z0-9]+", "-", full_name.lower()).strip("-") or "user"
+        email = f"{slug[:40]}-{uuid.uuid4().hex[:6]}@alumnx.local"
+
+    user = User(
+        email=email,
+        full_name=full_name,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        is_admin=False,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
     return {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin}
 
 

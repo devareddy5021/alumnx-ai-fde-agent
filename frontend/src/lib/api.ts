@@ -25,6 +25,7 @@ function resolveApiBase(): string {
 
 const API_BASE = resolveApiBase();
 const TOKEN_KEY = "alumnx_agent_token";
+const ACTIVE_USER_KEY = "alumnx_active_user_id";
 
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -37,10 +38,23 @@ export function setStoredToken(token: string | null): void {
   else window.localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getActiveUserId(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(ACTIVE_USER_KEY);
+}
+
+export function setActiveUserId(userId: string | null): void {
+  if (typeof window === "undefined") return;
+  if (userId) window.localStorage.setItem(ACTIVE_USER_KEY, userId);
+  else window.localStorage.removeItem(ACTIVE_USER_KEY);
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
+  const activeUserId = getActiveUserId();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (activeUserId) headers.set("X-User-Id", activeUserId);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -73,6 +87,14 @@ export const api = {
     }),
 
   me: () => apiFetch<UserInfo>("/api/auth/me"),
+
+  listUsers: () => apiFetch<UserInfo[]>("/api/users"),
+
+  createUser: (full_name: string, email?: string) =>
+    apiFetch<UserInfo>("/api/users", {
+      method: "POST",
+      body: JSON.stringify({ full_name, email: email?.trim() || undefined }),
+    }),
 
   getProfile: () => apiFetch<ProfileResponse>("/api/profile"),
 

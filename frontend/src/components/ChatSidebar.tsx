@@ -1,13 +1,14 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { BarChart3, MessageSquarePlus, Trash2, UserCircle2, X } from "lucide-react";
+import { BarChart3, MessageSquarePlus, Trash2, UserCircle2, UserPlus, X } from "lucide-react";
 import type { ConversationSummary, UserInfo } from "@/lib/types";
 import { formatINR } from "@/lib/currency";
 
 interface ChatSidebarProps {
   user: UserInfo;
+  users: UserInfo[];
   conversations: ConversationSummary[];
   activeId: string | null;
   mobileOpen?: boolean;
@@ -15,10 +16,13 @@ interface ChatSidebarProps {
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  onSwitchUser: (userId: string) => void;
+  onAddUser: (fullName: string, email?: string) => Promise<void>;
 }
 
 export default function ChatSidebar({
   user,
+  users,
   conversations,
   activeId,
   mobileOpen = false,
@@ -26,7 +30,36 @@ export default function ChatSidebar({
   onSelect,
   onNew,
   onDelete,
+  onSwitchUser,
+  onAddUser,
 }: ChatSidebarProps) {
+  const [showAddUser, setShowAddUser] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [addError, setAddError] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name) {
+      setAddError("Please enter a name.");
+      return;
+    }
+    setAddError("");
+    setAdding(true);
+    try {
+      await onAddUser(name, newEmail.trim() || undefined);
+      setNewName("");
+      setNewEmail("");
+      setShowAddUser(false);
+      onCloseMobile?.();
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "Could not add user.");
+    } finally {
+      setAdding(false);
+    }
+  };
   return (
     <>
       {mobileOpen && (
@@ -89,7 +122,84 @@ export default function ChatSidebar({
         </div>
       </div>
 
-      <div className="p-2 border-b border-slate-100">
+      <div className="p-2 space-y-2 border-b border-slate-100 bg-slate-50/70">
+        <div className="flex items-center gap-1.5">
+          <select
+            aria-label="Switch user"
+            value={user.id}
+            onChange={(e) => {
+              onSwitchUser(e.target.value);
+              onCloseMobile?.();
+            }}
+            className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-wa-teal"
+          >
+            {users.length === 0 ? (
+              <option value={user.id}>{user.full_name}</option>
+            ) : (
+              users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.full_name}
+                </option>
+              ))
+            )}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setShowAddUser((prev) => !prev);
+              setAddError("");
+            }}
+            title="Add new user"
+            className="px-2.5 py-1.5 rounded-lg border border-wa-teal text-wa-teal hover:bg-emerald-50 text-xs font-semibold flex items-center gap-1 shrink-0 transition"
+          >
+            <UserPlus className="w-3.5 h-3.5" /> Add User
+          </button>
+        </div>
+
+        {showAddUser && (
+          <form
+            onSubmit={handleCreateUser}
+            className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 shadow-sm"
+          >
+            <input
+              type="text"
+              required
+              autoFocus
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="User name (e.g. Priya)"
+              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-wa-teal"
+            />
+            <input
+              type="email"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="Email (optional)"
+              className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-wa-teal"
+            />
+            {addError && <p className="text-[11px] text-red-600">{addError}</p>}
+            <div className="flex gap-1.5">
+              <button
+                type="submit"
+                disabled={adding}
+                className="flex-1 py-1.5 rounded-md bg-wa-teal hover:bg-wa-header text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {adding ? "Adding..." : "Create"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddUser(false);
+                  setAddError("");
+                }}
+                className="px-2.5 py-1.5 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
         <button
           type="button"
           onClick={() => {

@@ -4,12 +4,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Menu, Paperclip, Send } from "lucide-react";
 import ChatSidebar from "@/components/ChatSidebar";
 import MessageBubble from "@/components/MessageBubble";
-import { api, setStoredToken } from "@/lib/api";
+import { api, setActiveUserId, setStoredToken } from "@/lib/api";
 import { formatINR } from "@/lib/currency";
 import type { ChatMessage, ConversationSummary, Sentiment, UserInfo } from "@/lib/types";
 
 export default function HomePage() {
   const [user, setUser] = useState<UserInfo | null>(null);
+  const [users, setUsers] = useState<UserInfo[]>([]);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -38,10 +39,11 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    api
-      .me()
-      .then((u) => {
+    Promise.all([api.me(), api.listUsers()])
+      .then(([u, allUsers]) => {
         setUser(u);
+        setUsers(allUsers);
+        setActiveUserId(u.id);
         return loadConversations(true);
       })
       .catch((err) => {
@@ -67,6 +69,36 @@ export default function HomePage() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  const handleSwitchUser = async (userId: string) => {
+    setError("");
+    setStoredToken(null);
+    setActiveUserId(userId);
+    setActiveId(null);
+    setMessages([]);
+    setTotals({ input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 });
+    try {
+      const [u, list] = await Promise.all([api.me(), api.listConversations()]);
+      setUser(u);
+      setConversations(list);
+      setActiveId(list.length > 0 ? list[0].id : null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch user.");
+    }
+  };
+
+  const handleAddUser = async (fullName: string, email?: string) => {
+    setError("");
+    const created = await api.createUser(fullName, email);
+    setStoredToken(null);
+    setActiveUserId(created.id);
+    setUser(created);
+    setUsers((prev) => [created, ...prev.filter((u) => u.id !== created.id)]);
+    setConversations([]);
+    setActiveId(null);
+    setMessages([]);
+    setTotals({ input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 });
+  };
 
   const handleNewChat = async () => {
     setError("");
@@ -206,6 +238,7 @@ export default function HomePage() {
     <div className="h-[100dvh] flex overflow-hidden bg-slate-200">
       <ChatSidebar
         user={user}
+        users={users}
         conversations={conversations}
         activeId={activeId}
         mobileOpen={mobileMenuOpen}
@@ -213,6 +246,8 @@ export default function HomePage() {
         onSelect={setActiveId}
         onNew={handleNewChat}
         onDelete={handleDeleteChat}
+        onSwitchUser={handleSwitchUser}
+        onAddUser={handleAddUser}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
