@@ -495,7 +495,8 @@ def send_message(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     assistant_id = result["assistant_message"]["id"]
-    background_tasks.add_task(_bg_evaluate_sentiment, assistant_id)
+    if not (result["assistant_message"].get("metadata") or {}).get("cache_hit"):
+        background_tasks.add_task(_bg_evaluate_sentiment, assistant_id)
     return result
 
 

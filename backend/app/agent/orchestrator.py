@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.agent import prompts
 from app.core.config import get_settings
 from app.core.tracing import trace_span
-from app.db.models import Conversation, Feedback, LLMCall, Message, ResumeProfile
+from app.db.models import Conversation, Feedback, KBChunk, LLMCall, Message, ResumeProfile
 from app.services.job_ranker import rank_jobs
 from app.services.kb_service import has_sufficient_evidence, hybrid_search
 from app.services.llm_client import LLMClientError, MeteredGeminiClient
@@ -93,6 +94,41 @@ def _format_history_window(db: Session, conversation_id: str, limit_turns: int =
     return "\n".join(f"{r.role.upper()}: {r.content[:600]}" for r in rows)
 
 
+def _normalize_cache_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _get_kb_fingerprint(db: Session) -> str:
+    """Hash current KB chunk IDs so re-syncing the KB invalidates cached replies."""
+    ids = sorted(row[0] for row in db.query(KBChunk.id).all())
+    if not ids:
+        return ""
+    return hashlib.sha256("|".join(ids).encode("utf-8")).hexdigest()[:16]
+
+
+def _find_cached_kb_answer(db: Session, cache_key: str, kb_fp: str) -> Optional[Message]:
+    if not cache_key or not kb_fp:
+        return None
+    recent_assistant = (
+        db.query(Message)
+        .filter(Message.role == "assistant")
+        .order_by(Message.created_at.desc())
+        .limit(200)
+        .all()
+    )
+    for msg in recent_assistant:
+        meta = msg.metadata_json or {}
+        if (
+            meta.get("kb_cache_key") == cache_key
+            and meta.get("kb_fingerprint") == kb_fp
+            and meta.get("grounded") is True
+            and not meta.get("abstained")
+            and msg.content
+        ):
+            return msg
+    return None
+
+
 class AgentOrchestrator:
     """Single orchestrator managing routing, KB RAG, resume/jobs MCP, memory, and sentiment."""
 
@@ -165,6 +201,7 @@ class AgentOrchestrator:
             raise ValueError("Message cannot be empty.")
 
         recent_before = _format_history_window(db, conv.id, limit_turns=self.settings.history_window_turns)
+        routing_history = _format_history_window(db, conv.id, limit_turns=2)
         user_msg = Message(
             conversation_id=conv.id,
             role="user",
@@ -185,7 +222,51 @@ class AgentOrchestrator:
             metadata={"conversation_id": conv.id, "user_id": conv.user_id},
             tags=["agent", "text_message"],
         ) as span:
-            routing = self._route_intent(db, conv, user_msg, recent_before)
+            cache_key = _normalize_cache_key(clean_text)
+            kb_fp = _get_kb_fingerprint(db)
+            cached = _find_cached_kb_answer(db, cache_key, kb_fp)
+            if cached is not None:
+                cached_meta = cached.metadata_json or {}
+                category = cached.question_category or "Programs & Courses"
+                user_msg.question_category = category
+                meta = {
+                    "route": "kb_question",
+                    "grounded": True,
+                    "abstained": False,
+                    "citations": cached_meta.get("citations") or [],
+                    "kb_cache_key": cache_key,
+                    "kb_fingerprint": kb_fp,
+                    "cache_hit": True,
+                }
+                assistant_msg = Message(
+                    conversation_id=conv.id,
+                    role="assistant",
+                    content=cached.content,
+                    question_category=category,
+                    metadata_json=meta,
+                )
+                db.add(assistant_msg)
+                conv.updated_at = datetime.now(timezone.utc)
+                db.commit()
+                turn_usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "stages": []}
+                span.set_outputs(
+                    {
+                        "route": "kb_question",
+                        "question_category": category,
+                        "reply": cached.content[:1000],
+                        "grounded": True,
+                        "abstained": False,
+                        "cache_hit": True,
+                        "total_cost_usd": 0.0,
+                    }
+                )
+                return {
+                    "user_message": _serialize_message(user_msg, {}),
+                    "assistant_message": _serialize_message(assistant_msg, turn_usage),
+                    "conversation_title": conv.title,
+                }
+
+            routing = self._route_intent(db, conv, user_msg, routing_history)
             user_msg.question_category = routing["question_category"]
 
             # Create assistant message placeholder so all downstream LLM calls link cleanly to it
@@ -218,7 +299,7 @@ class AgentOrchestrator:
                 )
             else:
                 reply_text, kb_meta = self._handle_kb_question(
-                    db, conv, assistant_msg, clean_text, recent_before
+                    db, conv, assistant_msg, clean_text, recent_before, cache_key=cache_key, kb_fp=kb_fp
                 )
                 meta.update(kb_meta)
 
@@ -270,6 +351,8 @@ class AgentOrchestrator:
         assistant_msg: Message,
         query: str,
         recent_history: str,
+        cache_key: str = "",
+        kb_fp: str = "",
     ) -> tuple[str, Dict[str, Any]]:
         chunks = hybrid_search(
             db=db,
@@ -303,6 +386,7 @@ class AgentOrchestrator:
             f"<knowledge_base_context>\n{context_block}\n</knowledge_base_context>\n"
             f"<user_question>{query}</user_question>"
         )
+        cacheable = False
         try:
             resp = self.llm.generate(
                 prompt=prompt,
@@ -314,7 +398,11 @@ class AgentOrchestrator:
                 conversation_id=conv.id,
                 message_id=assistant_msg.id,
             )
-            answer = resp.text or "I couldn't generate an answer from the Knowledge Base right now."
+            if resp.text:
+                answer = resp.text
+                cacheable = bool(cache_key and kb_fp)
+            else:
+                answer = "I couldn't generate an answer from the Knowledge Base right now."
         except LLMClientError as exc:
             answer = f"Sorry, I couldn't reach the language model right now ({exc})."
 
@@ -330,7 +418,15 @@ class AgentOrchestrator:
                         "snippet": c.chunk_text[:180] + ("..." if len(c.chunk_text) > 180 else ""),
                     }
                 )
-        return answer, {"grounded": True, "abstained": False, "citations": citations[:4]}
+        result_meta: Dict[str, Any] = {
+            "grounded": True,
+            "abstained": False,
+            "citations": citations[:4],
+        }
+        if cacheable:
+            result_meta["kb_cache_key"] = cache_key
+            result_meta["kb_fingerprint"] = kb_fp
+        return answer, result_meta
 
     def _handle_keyword_job_search(
         self,
@@ -629,12 +725,14 @@ class AgentOrchestrator:
         msg = db.query(Message).filter(Message.id == message_id).first()
         if not msg or msg.role != "assistant":
             return None
+        meta = msg.metadata_json or {}
+        if meta.get("cache_hit") is True:
+            return None
         conv = db.query(Conversation).filter(Conversation.id == msg.conversation_id).first()
         if not conv:
             return None
 
         history = _format_history_window(db, conv.id, limit_turns=3)
-        meta = msg.metadata_json or {}
         outcome_hints = {
             "route": meta.get("route"),
             "grounded": meta.get("grounded"),
