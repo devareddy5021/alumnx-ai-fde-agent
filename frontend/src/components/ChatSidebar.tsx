@@ -154,17 +154,15 @@ export default function ChatSidebar({
         )}
       </div>
 
-      {user.is_admin && (
-        <div className="p-2.5 border-t border-slate-200 bg-slate-50">
-          <Link
-            href="/admin"
-            onClick={onCloseMobile}
-            className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-          >
-            <BarChart3 className="w-3.5 h-3.5" /> Admin Analytics Dashboard
-          </Link>
-        </div>
-      )}
+      <div className="p-2.5 border-t border-slate-200 bg-slate-50">
+        <Link
+          href="/admin"
+          onClick={onCloseMobile}
+          className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+        >
+          <BarChart3 className="w-3.5 h-3.5" /> Analytics Dashboard
+        </Link>
+      </div>
     </aside>
     </>
   );

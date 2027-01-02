@@ -11,7 +11,7 @@ import type { AnalyticsResponse, FeedbackSource, UserInfo } from "@/lib/types";
 
 export default function AdminPage() {
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [checking, setChecking] = useState(true);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [days, setDays] = useState(30);
   const [source, setSource] = useState<FeedbackSource | "">("");
   const [data, setData] = useState<AnalyticsResponse | null>(null);
@@ -31,21 +31,17 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!getStoredToken()) {
-      setChecking(false);
       return;
     }
     api
       .me()
       .then((u) => setUser(u))
-      .catch(() => setStoredToken(null))
-      .finally(() => setChecking(false));
+      .catch(() => setStoredToken(null));
   }, []);
 
   useEffect(() => {
-    if (user?.is_admin) {
-      loadAnalytics();
-    }
-  }, [user, loadAnalytics]);
+    loadAnalytics();
+  }, [loadAnalytics]);
 
   const handleSyncKB = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,48 +56,24 @@ export default function AdminPage() {
     }
   };
 
-  if (checking) {
+  if (showAuthModal) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 text-sm text-slate-600">
-        <Loader2 className="w-4 h-4 animate-spin mr-2" /> Checking admin session...
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <AuthModal
-        title="Alumnx Admin Analytics"
-        subtitle="Sign in with an administrator account to inspect usage, sentiment, and token costs."
-        onAuthenticated={setUser}
-      />
-    );
-  }
-
-  if (!user.is_admin) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-        <div className="max-w-md bg-white rounded-xl border border-slate-200 p-6 shadow-sm text-center">
-          <h1 className="font-bold text-slate-900 text-lg">Admin Access Required</h1>
-          <p className="text-sm text-slate-600 mt-2">
-            You are signed in as <strong>{user.email}</strong>, which does not have admin privileges.
-          </p>
-          <div className="mt-4 flex justify-center gap-3">
-            <Link href="/" className="px-4 py-2 rounded-lg bg-wa-teal text-white text-sm font-semibold">
-              Back to Chat
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setStoredToken(null);
-                setUser(null);
-              }}
-              className="px-4 py-2 rounded-lg bg-slate-200 text-slate-800 text-sm font-semibold"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setShowAuthModal(false)}
+          className="fixed top-4 left-4 z-50 px-3 py-1.5 rounded-lg bg-white/95 border border-slate-300 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 inline-flex items-center gap-1"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+        </button>
+        <AuthModal
+          title="Alumnx Admin Sign-In"
+          subtitle="Sign in with an administrator account to sync the Knowledge Base."
+          onAuthenticated={(u) => {
+            setUser(u);
+            setShowAuthModal(false);
+          }}
+        />
       </div>
     );
   }
@@ -250,28 +222,47 @@ export default function AdminPage() {
             </div>
 
             {/* Admin KB Sync */}
-            <form onSubmit={handleSyncKB} className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-              <div className="flex items-center gap-2 mb-2">
-                <Database className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Sync Alumnx Knowledge Base Google Doc</h3>
+            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-indigo-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Sync Alumnx Knowledge Base Google Doc</h3>
+                </div>
+                {!user?.is_admin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthModal(true)}
+                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                  >
+                    Admin sign-in required to sync
+                  </button>
+                )}
               </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  value={docUrl}
-                  onChange={(e) => setDocUrl(e.target.value)}
-                  placeholder="https://docs.google.com/document/d/.../edit"
-                  className="flex-1 min-w-[260px] rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                >
-                  Ingest KB
-                </button>
-              </div>
-              {kbStatus && <p className="text-xs text-slate-600 mt-2">{kbStatus}</p>}
-            </form>
+              {user?.is_admin ? (
+                <form onSubmit={handleSyncKB}>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="url"
+                      value={docUrl}
+                      onChange={(e) => setDocUrl(e.target.value)}
+                      placeholder="https://docs.google.com/document/d/.../edit"
+                      className="flex-1 min-w-[260px] rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                    >
+                      Ingest KB
+                    </button>
+                  </div>
+                  {kbStatus && <p className="text-xs text-slate-600 mt-2">{kbStatus}</p>}
+                </form>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Dashboard analytics are viewable without signing in. Sign in with an admin account only if you need to re-ingest the Knowledge Base.
+                </p>
+              )}
+            </div>
           </>
         )}
       </main>

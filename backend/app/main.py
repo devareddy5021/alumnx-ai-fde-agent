@@ -551,7 +551,6 @@ def clear_feedback(
 def admin_analytics(
     days: int = Query(default=30, ge=1, le=365),
     source: Optional[str] = Query(default=None, pattern="^(human_provided|ai_evaluated)$"),
-    _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     return get_dashboard_analytics(db, days=days, source_filter=source)
