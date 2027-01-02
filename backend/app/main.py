@@ -31,10 +31,8 @@ from app.core.config import get_settings
 from app.core.security import (
     AuthError,
     SlidingWindowRateLimiter,
-    create_access_token,
     decode_access_token,
     hash_password,
-    verify_password,
 )
 from app.core.tracing import configure_langsmith_env, is_langsmith_enabled
 from app.db.database import get_db, get_session_factory, init_db
@@ -91,17 +89,6 @@ app.add_middleware(
 
 
 # -------------------- Schemas --------------------
-
-class RegisterRequest(BaseModel):
-    email: str = Field(min_length=4, max_length=255)
-    password: str = Field(min_length=6, max_length=128)
-    full_name: str = Field(default="Learner", max_length=160)
-
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
 
 class CreateUserRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=160)
@@ -224,43 +211,6 @@ def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "mcp_configured": bool(settings.alumnx_mcp_url),
         "langsmith_tracing": is_langsmith_enabled(),
         "kb_chunks": kb_count,
-    }
-
-
-@app.post("/api/auth/register")
-def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    email = payload.email.strip().lower()
-    if "@" not in email:
-        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
-    if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
-    user = User(
-        email=email,
-        full_name=payload.full_name.strip() or "Learner",
-        password_hash=hash_password(payload.password),
-        is_admin=False,
-    )
-    db.add(user)
-    db.commit()
-    token = create_access_token(user.id, user.email, user.is_admin)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin},
-    }
-
-
-@app.post("/api/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    email = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email).first()
-    if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    token = create_access_token(user.id, user.email, user.is_admin)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin},
     }
 
 
