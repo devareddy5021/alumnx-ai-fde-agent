@@ -648,7 +648,6 @@ def admin_analytics(
 @app.post("/api/admin/kb/ingest")
 def admin_ingest_kb(
     payload: KBIngestRequest,
-    _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     if not payload.text and not payload.doc_url:
