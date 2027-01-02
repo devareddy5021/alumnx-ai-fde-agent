@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Database, Loader2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
 import AdminCharts from "@/components/AdminCharts";
 import { api } from "@/lib/api";
 import { formatINRValue } from "@/lib/currency";
@@ -13,9 +13,6 @@ export default function AdminPage() {
   const [source, setSource] = useState<FeedbackSource | "">("");
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [error, setError] = useState("");
-  const [docUrl, setDocUrl] = useState("");
-  const [kbStatus, setKbStatus] = useState("");
-  const [syncingKb, setSyncingKb] = useState(false);
 
   const loadAnalytics = useCallback(async () => {
     setError("");
@@ -30,23 +27,6 @@ export default function AdminPage() {
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
-
-  const handleSyncKB = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!docUrl.trim() || syncingKb) return;
-    setSyncingKb(true);
-    setKbStatus("Syncing Knowledge Base...");
-    try {
-      const res = await api.ingestKB({ doc_url: docUrl.trim() });
-      setKbStatus(`Synced ${res.chunks} Knowledge Base chunks successfully.`);
-      setDocUrl("");
-      void loadAnalytics();
-    } catch (err) {
-      setKbStatus(err instanceof Error ? err.message : "KB sync failed.");
-    } finally {
-      setSyncingKb(false);
-    }
-  };
 
   return (
     <div className="min-h-screen bg-slate-100">
@@ -190,32 +170,6 @@ export default function AdminPage() {
                 </div>
               </div>
             </div>
-
-            {/* Knowledge Base Sync */}
-            <form onSubmit={handleSyncKB} className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-              <div className="flex items-center gap-2 mb-2">
-                <Database className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Sync Alumnx Knowledge Base Google Doc</h3>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="url"
-                  required
-                  value={docUrl}
-                  onChange={(e) => setDocUrl(e.target.value)}
-                  placeholder="https://docs.google.com/document/d/.../edit"
-                  className="flex-1 min-w-[260px] rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={syncingKb || !docUrl.trim()}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-60"
-                >
-                  {syncingKb ? "Syncing..." : "Ingest KB"}
-                </button>
-              </div>
-              {kbStatus && <p className="text-xs text-slate-600 mt-2">{kbStatus}</p>}
-            </form>
           </>
         )}
       </main>

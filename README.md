@@ -1,8 +1,8 @@
 # Alumnx AI Labs — Conversational Career & Knowledge Assistant
 
-An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **Alumnx AI Labs**. It delivers verified Knowledge Base answers, privacy-first resume-to-job matching through the Alumnx Jobs MCP portal, full per-stage AI cost transparency (USD & INR), and an admin-only analytics dashboard.
+An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **Alumnx AI Labs**. It delivers verified Knowledge Base answers (with persistent DB-backed caching), privacy-first resume-to-job matching through the Alumnx Jobs MCP portal, full per-stage AI cost transparency (USD & INR), password-free **Add User** profile switching, and an open analytics & KB sync dashboard (`/admin`).
 
-> **Executive Summary:** Learners get instant, grounded answers about Alumnx programs and personalized, ranked job matches from a single mobile-friendly chat interface—while administrators get full visibility into question trends, customer satisfaction (**Human Provided** vs. **AI Evaluated**), and audited AI spend reconciled down to every individual API call.
+> **Executive Summary:** Learners open straight into chat with **zero login or password**—can add/switch demo user profiles by name—and get verified answers and personalized ranked job matches. Teams get full visibility into question trends, customer satisfaction (**Human Provided** vs. **AI Evaluated**), and audited AI spend reconciled down to every individual API call.
 
 ---
 
@@ -10,9 +10,8 @@ An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **
 
 | Document | Audience | Contents |
 |---|---|---|
-| [`sample.pdf`](./sample.pdf) | Clients, Stakeholders & Developers | Plain-English project guide, 4 vector architecture diagrams (System, Pipelines, DB ER, Deployment), `.env` credential guide, and complete file-by-file map. |
-| [`user_journey_explained.pdf`](./user_journey_explained.pdf) | Product Owners & New Engineers | Step-by-step behind-the-scenes walkthrough with flow diagrams for all 8 user journeys (Sign Up, Sign In, KB Q&A, Job Search, Resume Upload, Feedback, Admin/KB Sync, Delete/Cascade). |
-| [`Alumnx_AI_FDE_Agent_Architecture_Updated.pdf`](./Alumnx_AI_FDE_Agent_Architecture_Updated.pdf) | Solution Architects | Reference architecture overview. |
+| [`Alumnx_AI_FDE_Agent_Architecture_Updated.pdf`](./Alumnx_AI_FDE_Agent_Architecture_Updated.pdf) | Solution Architects | Updated agent flowchart (with persistent DB KB cache & 2-turn router), Vercel Services system diagram, token pricing, and read-only tool policy. |
+| [`tech_stack_and_design_decisions.pdf`](./tech_stack_and_design_decisions.pdf) | Technical Reviewers & Clients | Tech stack breakdown, Plain Python vs. LangChain/LangGraph, design trade-offs, client Q&A, and scale upgrade path. |
 
 ---
 
@@ -23,7 +22,8 @@ An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **
 - **Hybrid Retrieval:** Combines semantic vector similarity (`55%`) with keyword overlap (`45%`), query synonym expansion (e.g., *fees / price / cost / GST*), and an exact-phrase boost (`+0.15`).
 - **Relevance Gate & Safe Abstention:** If the best matching section falls below `KB_MIN_RELEVANCE_SCORE` (default `0.28`), the assistant explicitly informs the user it does not have that information in the verified Knowledge Base instead of guessing—saving LLM cost and protecting brand trust.
 - **Verifiable Citations:** Every grounded reply includes expandable KB source cards showing the section title, relevance score, and snippet.
-- **Persistent Multi-Turn Memory:** Maintains conversation history per user plus a rolling summary refreshed automatically every 4 messages (starting at message 6) for coherent follow-up questions across sessions.
+- **Persistent DB-Backed KB Caching:** Exact normalized repeat KB questions return immediately at **0 tokens / ₹0.00** (skipping `intent_routing`, `kb_embedding`, `kb_synthesis`, `memory_summary`, and `sentiment_eval`). Cache keys include a SHA-256 fingerprint of current `kb_chunks` IDs, so re-syncing the Google Doc in `/admin` automatically invalidates stale replies.
+- **Persistent Multi-Turn Memory:** Maintains conversation history per user plus a rolling summary refreshed automatically every 4 messages (starting at message 6) for coherent follow-up questions across sessions. `intent_routing` trims history to the last 2 turns to prevent unnecessary token growth.
 
 ### 2. Privacy-First Resume Analysis & Job Matching (MCP)
 - **In-Chat Resume Upload:** Learners attach `.pdf` or `.docx` resumes (up to `5 MB`) directly via the paperclip button.
@@ -37,8 +37,8 @@ An enterprise-ready, **WhatsApp-style AI conversational assistant** built for **
   - **10%** Location / remote preference
 - **User Data Control (`/profile`):** Learners can inspect the extracted non-PII career summary (skills, experience, target roles) and delete individual profiles or all saved profiles with one click.
 
-### 3. Admin Analytics, Sentiment Integrity & Cost Transparency (`/admin`)
-- **Role-Protected Dashboard:** Accessible exclusively to authenticated administrator accounts.
+### 3. Open Analytics, Sentiment Integrity & Cost Transparency (`/admin`)
+- **Zero-Login Access:** Accessible directly via `/admin` or the **Analytics Dashboard** button in the sidebar (no password or login screen required).
 - **Audited Token & Cost Metering:** Every single Gemini call—including `intent_routing`, **`kb_embedding`**, `kb_synthesis`, `resume_extraction`, `memory_summary`, and `sentiment_eval`—is logged with input/output tokens, latency, model ID, and estimated USD cost (displayed in INR `₹` using a configurable exchange rate).
 - **Automatic Ledger Reconciliation:** A live **Ledger Check** confirms that dashboard KPI totals match the exact sum of raw rows in the `llm_calls` database table.
 - **Honest Dual-Source Sentiment Separation:**
@@ -111,8 +111,8 @@ flowchart TB
 | Safeguard | Implementation |
 |---|---|
 | **No Client-Side Secrets** | `GEMINI_API_KEY`, `ALUMNX_MCP_URL`, `DATABASE_URL`, `JWT_SECRET`, and optional `LANGSMITH_API_KEY` remain strictly server-side. |
-| **Password & Session Security** | Passwords hashed with `bcrypt`; stateless HS256 JWT tokens with configurable expiry (`JWT_EXPIRE_HOURS`). Public signup always assigns `is_admin=False`. |
-| **Per-User Data Isolation** | Every conversation, message, feedback action, and resume profile verifies ownership against the authenticated user ID. `/admin` and `/api/admin/*` require `is_admin=True`. |
+| **Access Control (Demo Mode)** | Login/signup UI and `/api/auth/login` + `/api/auth/register` routes are removed for frictionless access. Visitors auto-load `guest@alumnx.local` and can create/switch non-admin profiles via `X-User-Id` (`GET/POST /api/users`). Existing `is_admin=True` accounts are hidden and cannot be selected via `X-User-Id`. |
+| **Per-User Data Isolation** | Every conversation, message, feedback action, and resume profile is scoped to the active user ID. |
 | **One-Click Cascade Delete** | Deleting a conversation removes its rows across `messages`, `llm_calls`, `feedback`, and `resume_profiles` (`ON DELETE CASCADE`, enforced on both PostgreSQL and SQLite). |
 | **Read-Only MCP Allowlist** | Only `search_jobs_by_resume` and `search_jobs_by_keyword` may execute; all other tool names raise `MCPToolNotAllowedError` prior to any HTTP request. |
 | **Ephemeral Resume Handling** | `.pdf`/`.docx` uploads are parsed strictly in memory, size-capped (`MAX_UPLOAD_MB`), MIME-checked, and never persisted. Contact PII is redacted prior to external calls. |
@@ -142,22 +142,22 @@ Defined in [`backend/app/db/models.py`](./backend/app/db/models.py) via SQLAlche
 | Method & Path | Auth | Description |
 |---|---|---|
 | `GET /api/health` | Public | Returns service status, configured model ID, MCP/Gemini/LangSmith flags, and KB chunk count. |
-| `POST /api/auth/register` | Public | Creates a new learner account (`is_admin=False`) and returns a JWT. |
-| `POST /api/auth/login` | Public | Authenticates email/password via `bcrypt` and returns a JWT. |
-| `GET /api/auth/me` | User | Returns the authenticated user's profile. |
-| `GET /api/profile` | User | Returns account info, chat count, and saved non-PII resume profiles. |
-| `DELETE /api/profile/resumes/{id}` | User | Deletes a single saved resume profile. |
-| `DELETE /api/profile/resumes` | User | Deletes all saved resume profiles for the signed-in user. |
-| `GET /api/conversations` | User | Lists the signed-in user's chats with token and USD cost totals. |
-| `POST /api/conversations` | User | Creates a new conversation. |
-| `GET /api/conversations/{id}` | User | Returns messages, citations, job cards, human feedback, and per-stage usage. |
-| `DELETE /api/conversations/{id}` | User | Deletes the conversation and cascades to messages, logs, feedback, and resume summary. |
-| `POST /api/conversations/{id}/messages` | User | Routes a text message (KB RAG, keyword job search, or follow-up) and triggers async sentiment eval. |
-| `POST /api/conversations/{id}/resume` | User | Parses a `.pdf`/`.docx` resume in memory, redacts PII, searches MCP, and returns top 5 ranked jobs. |
-| `POST /api/messages/{id}/feedback` | User | Records or updates explicit `human_provided` sentiment (`happy`, `neutral`, `not_happy`). |
-| `DELETE /api/messages/{id}/feedback` | User | Clears/undoes an explicit `human_provided` rating. |
-| `GET /api/admin/analytics` | Admin | Returns KPIs, question types, dual-source sentiment, stage costs, trends, and ledger reconciliation. |
-| `POST /api/admin/kb/ingest` | Admin | Ingests raw text or a publicly shared Google Doc URL into `kb_chunks`. |
+| `GET /api/auth/me` | Public | Returns the active user (`X-User-Id` non-admin match, or auto-created `guest@alumnx.local`). |
+| `GET /api/users` | Public | Lists non-admin users for the password-free sidebar switcher. |
+| `POST /api/users` | Public | Creates a new non-admin user from `full_name` and optional `email` (no password). |
+| `GET /api/profile` | User / Guest | Returns account info, chat count, and saved non-PII resume profiles. |
+| `DELETE /api/profile/resumes/{id}` | User / Guest | Deletes a single saved resume profile. |
+| `DELETE /api/profile/resumes` | User / Guest | Deletes all saved resume profiles for the active user. |
+| `GET /api/conversations` | User / Guest | Lists the active user's chats with token and USD cost totals. |
+| `POST /api/conversations` | User / Guest | Creates a new conversation. |
+| `GET /api/conversations/{id}` | User / Guest | Returns messages, citations, job cards, human feedback, and per-stage usage. |
+| `DELETE /api/conversations/{id}` | User / Guest | Deletes the conversation and cascades to messages, logs, feedback, and resume summary. |
+| `POST /api/conversations/{id}/messages` | User / Guest | Checks KB cache first; otherwise routes text (2-turn history), runs RAG/MCP, and triggers async sentiment eval. |
+| `POST /api/conversations/{id}/resume` | User / Guest | Parses a `.pdf`/`.docx` resume in memory, redacts PII, searches MCP, and returns top 5 ranked jobs. |
+| `POST /api/messages/{id}/feedback` | User / Guest | Records or updates explicit `human_provided` sentiment (`happy`, `neutral`, `not_happy`). |
+| `DELETE /api/messages/{id}/feedback` | User / Guest | Clears/undoes an explicit `human_provided` rating. |
+| `GET /api/admin/analytics` | Public | Returns KPIs, question types, dual-source sentiment, stage costs, trends, and ledger reconciliation. |
+| `POST /api/admin/kb/ingest` | Public | Ingests raw text or a `docs.google.com` document URL into `kb_chunks` (auto-invalidates KB cache). |
 
 ---
 
@@ -206,7 +206,7 @@ Defined in [`backend/app/db/models.py`](./backend/app/db/models.py) via SQLAlche
         │   ├── page.tsx                   # WhatsApp-style chat workspace (/)
         │   ├── profile/page.tsx           # Saved non-PII resume profiles (/profile)
         │   └── admin/page.tsx             # Admin Analytics & KB Sync (/admin)
-        ├── components/                    # AuthModal, ChatSidebar, MessageBubble, JobCards, AdminCharts
+        ├── components/                    # ChatSidebar, MessageBubble, JobCards, AdminCharts
         └── lib/                           # Typed API client, INR currency formatter, TS interfaces
 ```
 
