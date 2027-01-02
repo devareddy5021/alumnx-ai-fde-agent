@@ -2,10 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Menu, Paperclip, Send } from "lucide-react";
-import AuthModal from "@/components/AuthModal";
 import ChatSidebar from "@/components/ChatSidebar";
 import MessageBubble from "@/components/MessageBubble";
-import { api, getStoredToken, setStoredToken } from "@/lib/api";
+import { api, setStoredToken } from "@/lib/api";
 import { formatINR } from "@/lib/currency";
 import type { ChatMessage, ConversationSummary, Sentiment, UserInfo } from "@/lib/types";
 
@@ -39,18 +38,16 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    const token = getStoredToken();
-    if (!token) {
-      setCheckingAuth(false);
-      return;
-    }
     api
       .me()
       .then((u) => {
         setUser(u);
         return loadConversations(true);
       })
-      .catch(() => setStoredToken(null))
+      .catch((err) => {
+        setStoredToken(null);
+        setError(err instanceof Error ? err.message : "Could not load assistant.");
+      })
       .finally(() => setCheckingAuth(false));
   }, [loadConversations]);
 
@@ -197,23 +194,11 @@ export default function HomePage() {
     }
   };
 
-  if (checkingAuth) {
+  if (checkingAuth || !user) {
     return (
       <div className="h-screen flex items-center justify-center bg-slate-100 text-slate-600 text-sm">
         <Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading Alumnx Assistant...
       </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <AuthModal
-        dashboardHref="/admin"
-        onAuthenticated={async (u) => {
-          setUser(u);
-          await loadConversations(true);
-        }}
-      />
     );
   }
 
@@ -228,14 +213,6 @@ export default function HomePage() {
         onSelect={setActiveId}
         onNew={handleNewChat}
         onDelete={handleDeleteChat}
-        onLogout={() => {
-          setStoredToken(null);
-          setUser(null);
-          setConversations([]);
-          setActiveId(null);
-          setMessages([]);
-          setMobileMenuOpen(false);
-        }}
       />
 
       <main className="flex-1 flex flex-col min-w-0">

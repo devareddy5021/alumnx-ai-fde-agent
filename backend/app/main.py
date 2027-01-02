@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import secrets
 from typing import Any, Dict, List, Optional
 
 from fastapi import (
@@ -20,6 +21,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import AgentOrchestrator, _collect_message_usage, _iso_utc
@@ -128,21 +130,47 @@ def _enforce_rate_limit(request: Request) -> None:
         )
 
 
+DEFAULT_GUEST_EMAIL = "guest@alumnx.local"
+
+
+def _get_or_create_default_user(db: Session) -> User:
+    """Return the shared default user so the app works without login or signup."""
+    user = db.query(User).filter(User.email == DEFAULT_GUEST_EMAIL).first()
+    if user:
+        return user
+    user = User(
+        email=DEFAULT_GUEST_EMAIL,
+        full_name="Guest",
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        is_admin=False,
+    )
+    db.add(user)
+    try:
+        db.commit()
+        db.refresh(user)
+        return user
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(User).filter(User.email == DEFAULT_GUEST_EMAIL).first()
+        if existing:
+            return existing
+        raise
+
+
 def get_current_user(
     authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ) -> User:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required.")
-    token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_access_token(token)
-    except AuthError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    user = db.query(User).filter(User.id == payload.get("sub")).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="Account no longer exists.")
-    return user
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        try:
+            payload = decode_access_token(token)
+            user = db.query(User).filter(User.id == payload.get("sub")).first()
+            if user:
+                return user
+        except AuthError:
+            pass
+    return _get_or_create_default_user(db)
 
 
 def require_admin(user: User = Depends(get_current_user)) -> User:

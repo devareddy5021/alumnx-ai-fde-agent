@@ -3,8 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Briefcase, FileText, Loader2, ShieldCheck, Trash2 } from "lucide-react";
-import AuthModal from "@/components/AuthModal";
-import { api, getStoredToken, setStoredToken } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { ProfileResponse } from "@/lib/types";
 
 function formatDate(iso?: string | null): string {
@@ -23,7 +22,6 @@ function formatDate(iso?: string | null): string {
 export default function ProfilePage() {
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [needsAuth, setNeedsAuth] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -32,22 +30,14 @@ export default function ProfilePage() {
     try {
       const data = await api.getProfile();
       setProfile(data);
-      setNeedsAuth(false);
     } catch (err) {
-      setStoredToken(null);
-      setNeedsAuth(true);
-      setError(err instanceof Error ? err.message : "");
+      setError(err instanceof Error ? err.message : "Could not load profile.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!getStoredToken()) {
-      setNeedsAuth(true);
-      setLoading(false);
-      return;
-    }
     load();
   }, [load]);
 
@@ -73,23 +63,22 @@ export default function ProfilePage() {
     }
   };
 
-  if (loading) {
+  if (loading || !profile) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-100 text-sm text-slate-600">
-        <Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading profile...
+        {error ? (
+          <div className="bg-white rounded-xl border border-red-200 px-5 py-4 text-center shadow-sm">
+            <p className="text-red-700 font-medium">{error}</p>
+            <Link href="/" className="inline-block mt-3 text-wa-teal font-semibold underline">
+              Back to Chat
+            </Link>
+          </div>
+        ) : (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin mr-2" /> Loading profile...
+          </>
+        )}
       </div>
-    );
-  }
-
-  if (needsAuth || !profile) {
-    return (
-      <AuthModal
-        title="Your Profile"
-        subtitle="Sign in to view or delete your account info and extracted resume profiles."
-        onAuthenticated={() => {
-          void load();
-        }}
-      />
     );
   }
 

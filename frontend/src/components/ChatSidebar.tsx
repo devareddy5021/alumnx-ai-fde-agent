@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { BarChart3, LogOut, MessageSquarePlus, Trash2, UserCircle2, X } from "lucide-react";
+import { BarChart3, MessageSquarePlus, Trash2, UserCircle2, X } from "lucide-react";
 import type { ConversationSummary, UserInfo } from "@/lib/types";
 import { formatINR } from "@/lib/currency";
 
@@ -15,7 +15,6 @@ interface ChatSidebarProps {
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
-  onLogout: () => void;
 }
 
 export default function ChatSidebar({
@@ -27,7 +26,6 @@ export default function ChatSidebar({
   onSelect,
   onNew,
   onDelete,
-  onLogout,
 }: ChatSidebarProps) {
   return (
     <>
@@ -77,14 +75,6 @@ export default function ChatSidebar({
             className="p-1.5 rounded-full text-slate-600 hover:bg-slate-200"
           >
             <MessageSquarePlus className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Sign out"
-            className="p-1.5 rounded-full text-slate-600 hover:bg-slate-200"
-          >
-            <LogOut className="w-4 h-4" />
           </button>
           {onCloseMobile && (
             <button
