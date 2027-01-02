@@ -52,8 +52,8 @@ export default function AdminCharts({ data }: { data: AnalyticsResponse }) {
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                   <XAxis type="number" tick={{ fontSize: 11 }} />
                   <YAxis type="category" dataKey="category" width={115} tick={{ fontSize: 10 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#4F46E5" radius={[0, 6, 6, 0]} />
+                  <Tooltip cursor={false} />
+                  <Bar dataKey="count" fill="#4F46E5" activeBar={{ fill: "#4338CA" }} radius={[0, 6, 6, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
