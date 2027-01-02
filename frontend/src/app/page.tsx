@@ -208,6 +208,7 @@ export default function HomePage() {
   if (!user) {
     return (
       <AuthModal
+        dashboardHref="/admin"
         onAuthenticated={async (u) => {
           setUser(u);
           await loadConversations(true);

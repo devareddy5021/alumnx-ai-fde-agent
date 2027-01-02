@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
+import { BarChart3 } from "lucide-react";
 import { api, setStoredToken } from "@/lib/api";
 import type { UserInfo } from "@/lib/types";
 
@@ -8,12 +10,14 @@ interface AuthModalProps {
   onAuthenticated: (user: UserInfo) => void;
   title?: string;
   subtitle?: string;
+  dashboardHref?: string;
 }
 
 export default function AuthModal({
   onAuthenticated,
   title = "Alumnx AI Labs Assistant",
   subtitle = "Sign in to keep your chat history, resume matches, and cost breakdowns across sessions.",
+  dashboardHref,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [fullName, setFullName] = useState("");
@@ -136,6 +140,18 @@ export default function AuthModal({
           >
             {loading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}
           </button>
+
+          {dashboardHref && (
+            <div className="pt-3 border-t border-slate-200">
+              <Link
+                href={dashboardHref}
+                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg text-sm flex items-center justify-center gap-2 transition"
+              >
+                <BarChart3 className="w-4 h-4" />
+                Switch to Admin Dashboard
+              </Link>
+            </div>
+          )}
         </form>
       </div>
     </div>
