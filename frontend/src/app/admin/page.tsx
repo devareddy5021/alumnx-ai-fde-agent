@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Database, Loader2, Upload } from "lucide-react";
 import AdminCharts from "@/components/AdminCharts";
 import { api } from "@/lib/api";
 import { formatINRValue } from "@/lib/currency";
@@ -13,6 +13,10 @@ export default function AdminPage() {
   const [source, setSource] = useState<FeedbackSource | "">("");
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [error, setError] = useState("");
+  const [docUrl, setDocUrl] = useState("");
+  const [kbStatus, setKbStatus] = useState("");
+  const [syncingKb, setSyncingKb] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const loadAnalytics = useCallback(async () => {
     setError("");
@@ -27,6 +31,50 @@ export default function AdminPage() {
   useEffect(() => {
     loadAnalytics();
   }, [loadAnalytics]);
+
+  const handleSyncKB = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docUrl.trim() || syncingKb) return;
+    setSyncingKb(true);
+    setKbStatus("Syncing Knowledge Base from Google Doc...");
+    try {
+      const res = await api.ingestKB({ doc_url: docUrl.trim() });
+      setKbStatus(`Synced ${res.chunks} Knowledge Base chunks successfully (previous chunks replaced).`);
+      setDocUrl("");
+      void loadAnalytics();
+    } catch (err) {
+      setKbStatus(err instanceof Error ? err.message : "KB sync failed.");
+    } finally {
+      setSyncingKb(false);
+    }
+  };
+
+  const handleUploadKBFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || syncingKb) return;
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith(".txt") && !lower.endsWith(".md")) {
+      setKbStatus("Please upload a .txt or .md Knowledge Base file.");
+      return;
+    }
+    setSyncingKb(true);
+    setKbStatus(`Uploading and embedding ${file.name}...`);
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setKbStatus("The uploaded file is empty.");
+        return;
+      }
+      const res = await api.ingestKB({ text });
+      setKbStatus(`Uploaded ${file.name}: synced ${res.chunks} Knowledge Base chunks (previous chunks replaced).`);
+      void loadAnalytics();
+    } catch (err) {
+      setKbStatus(err instanceof Error ? err.message : "KB file upload failed.");
+    } finally {
+      setSyncingKb(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-100">
@@ -169,6 +217,54 @@ export default function AdminPage() {
                   ))}
                 </div>
               </div>
+            </div>
+
+            {/* Knowledge Base Sync (Google Doc URL or File Upload) */}
+            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-indigo-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Sync Alumnx Knowledge Base</h3>
+                </div>
+                <div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".txt,.md,text/plain,text/markdown"
+                    className="hidden"
+                    onChange={handleUploadKBFile}
+                  />
+                  <button
+                    type="button"
+                    disabled={syncingKb}
+                    onClick={() => fileRef.current?.click()}
+                    className="px-3 py-1.5 rounded-lg border border-indigo-600 text-indigo-600 hover:bg-indigo-50 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Upload className="w-3.5 h-3.5" /> Upload .txt / .md File
+                  </button>
+                </div>
+              </div>
+              <form onSubmit={handleSyncKB} className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  required
+                  value={docUrl}
+                  onChange={(e) => setDocUrl(e.target.value)}
+                  placeholder="Or paste public Google Doc URL: https://docs.google.com/document/d/.../edit"
+                  className="flex-1 min-w-[260px] rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={syncingKb || !docUrl.trim()}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {syncingKb ? "Syncing..." : "Ingest KB"}
+                </button>
+              </form>
+              <p className="text-[11px] text-slate-500">
+                Replaces previous Knowledge Base chunks and automatically clears cached KB answers.
+              </p>
+              {kbStatus && <p className="text-xs font-medium text-indigo-700">{kbStatus}</p>}
             </div>
           </>
         )}

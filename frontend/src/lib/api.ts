@@ -84,6 +84,11 @@ export const api = {
       body: JSON.stringify({ full_name, email: email?.trim() || undefined }),
     }),
 
+  deleteUser: (id: string) =>
+    apiFetch<{ status: string; id: string }>(`/api/users/${id}`, {
+      method: "DELETE",
+    }),
+
   getProfile: () => apiFetch<ProfileResponse>("/api/profile"),
 
   deleteResumeProfile: (id: string) =>

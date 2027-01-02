@@ -18,6 +18,7 @@ interface ChatSidebarProps {
   onDelete: (id: string) => void;
   onSwitchUser: (userId: string) => void;
   onAddUser: (fullName: string, email?: string) => Promise<void>;
+  onDeleteUser: (userId: string) => Promise<void>;
 }
 
 export default function ChatSidebar({
@@ -32,6 +33,7 @@ export default function ChatSidebar({
   onDelete,
   onSwitchUser,
   onAddUser,
+  onDeleteUser,
 }: ChatSidebarProps) {
   const [showAddUser, setShowAddUser] = useState(false);
   const [newName, setNewName] = useState("");
@@ -152,8 +154,21 @@ export default function ChatSidebar({
             title="Add new user"
             className="px-2.5 py-1.5 rounded-lg border border-wa-teal text-wa-teal hover:bg-emerald-50 text-xs font-semibold flex items-center gap-1 shrink-0 transition"
           >
-            <UserPlus className="w-3.5 h-3.5" /> Add User
+            <UserPlus className="w-3.5 h-3.5" /> Add
           </button>
+          {user.email !== "guest@alumnx.local" && (
+            <button
+              type="button"
+              onClick={() => {
+                void onDeleteUser(user.id);
+                onCloseMobile?.();
+              }}
+              title={`Delete user ${user.full_name}`}
+              className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 shrink-0 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {showAddUser && (

@@ -264,6 +264,23 @@ def create_user(payload: CreateUserRequest, db: Session = Depends(get_db)) -> Di
     return {"id": user.id, "email": user.email, "full_name": user.full_name, "is_admin": user.is_admin}
 
 
+@app.delete("/api/users/{user_id}")
+def delete_user(user_id: str, db: Session = Depends(get_db)) -> Dict[str, str]:
+    """Delete a non-admin, non-guest user and cascade all their chats and saved resumes."""
+    target = (
+        db.query(User)
+        .filter(User.id == user_id, User.is_admin.is_(False))
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.email == DEFAULT_GUEST_EMAIL:
+        raise HTTPException(status_code=400, detail="Default Guest user cannot be deleted.")
+    db.delete(target)
+    db.commit()
+    return {"status": "deleted", "id": user_id}
+
+
 # -------------------- Profile & Resume Data Routes --------------------
 
 @app.get("/api/profile")

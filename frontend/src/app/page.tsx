@@ -100,6 +100,30 @@ export default function HomePage() {
     setTotals({ input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 });
   };
 
+  const handleDeleteUser = async (userId: string) => {
+    setError("");
+    try {
+      await api.deleteUser(userId);
+      setStoredToken(null);
+      setActiveUserId(null);
+      setActiveId(null);
+      setMessages([]);
+      setTotals({ input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 });
+      const [guest, allUsers, list] = await Promise.all([
+        api.me(),
+        api.listUsers(),
+        api.listConversations(),
+      ]);
+      setUser(guest);
+      setUsers(allUsers);
+      setActiveUserId(guest.id);
+      setConversations(list);
+      setActiveId(list.length > 0 ? list[0].id : null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete user.");
+    }
+  };
+
   const handleNewChat = async () => {
     setError("");
     const conv = await api.createConversation();
@@ -248,6 +272,7 @@ export default function HomePage() {
         onDelete={handleDeleteChat}
         onSwitchUser={handleSwitchUser}
         onAddUser={handleAddUser}
+        onDeleteUser={handleDeleteUser}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
